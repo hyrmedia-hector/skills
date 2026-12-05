@@ -28,7 +28,7 @@ Plugin skills are namespaced: `/hyr-skills:prune-agent-docs`.
 
 ## Credits
 
-`prune-agent-docs` started from a prompt that Lauren Tan ([@poteto](https://github.com/poteto)) posted on X.
+`prune-agent-docs` started from [a prompt](https://x.com/poteto/status/2128595523787431957) that Lauren Tan ([@poteto](https://x.com/poteto)) posted on X.
 
 ## Develop
 
