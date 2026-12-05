@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Inventory agent-facing text and track every claim in a ledger.
+
+  scan   list agent-facing files with sizes and write ledger.tsv, one row per claim
+  check  fail until every row is classified (and, with --pruned, until the prose is gone)
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# Loaded into context without the agent choosing to open them.
+AUTO_LOADED = [
+    "CLAUDE.md", "**/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "**/AGENTS.md",
+    "GEMINI.md", ".cursorrules", ".windsurfrules", ".github/copilot-instructions.md",
+    ".cursor/rules/**", ".github/instructions/**", ".clinerules", ".clinerules/**",
+]
+# Skill bodies: the description is always loaded, the body on invocation.
+SKILLS = [
+    "**/skills/**/*.md", ".claude/commands/**", ".claude/agents/**",
+    ".agents/**", ".codex/**", ".cursor/commands/**",
+]
+# Reached only when a pointer or the agent's own search leads there.
+ON_DEMAND = [
+    "docs/**/*.md", "doc/**/*.md", "**/ARCHITECTURE*.md", "**/SPEC*.md", "**/spec*/**/*.md",
+    "**/adr/**/*.md", "**/decisions/**/*.md", "CONTRIBUTING.md", "**/CONTEXT.md",
+    "**/GLOSSARY.md", "**/DESIGN*.md", "**/*.mdc",
+]
+CLASSES = {"restates", "enforce", "judgment"}
+FIELDS = ["id", "path", "line", "loaded", "class", "enforced_by", "claim"]
+
+
+def match(path: str, patterns: list[str]) -> bool:
+    """Glob match where `**/` also matches zero directories."""
+    for pattern in patterns:
+        variants = {pattern, pattern.replace("**/", "")}
+        if any(fnmatch.fnmatch(path, v) or fnmatch.fnmatch(path, "*/" + v) for v in variants):
+            return True
+    return False
+
+
+def loaded_kind(path: str) -> str | None:
+    if match(path, AUTO_LOADED):
+        return "auto"
+    if match(path, SKILLS):
+        return "skill"
+    if match(path, ON_DEMAND):
+        return "on-demand"
+    return None
+
+
+def list_files(root: Path) -> list[str]:
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard"],
+            cwd=root, capture_output=True, text=True, check=True,
+        ).stdout
+        return sorted(set(out.splitlines()))
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return sorted(
+            str(p.relative_to(root)) for p in root.rglob("*")
+            if p.is_file() and ".git" not in p.parts and "node_modules" not in p.parts
+        )
+
+
+def agent_files(root: Path, include: list[str], exclude: list[str]) -> list[tuple[str, str]]:
+    found = []
+    for path in list_files(root):
+        kind = "on-demand" if include and match(path, include) else loaded_kind(path)
+        if kind and not match(path, exclude) and (root / path).is_file():
+            found.append((path, kind))
+    return found
+
+
+def normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*_\[\"'(])")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def claims(text: str) -> list[tuple[int, str]]:
+    """Split markdown into claims: list items, table rows, code blocks, sentences."""
+    out: list[tuple[int, str]] = []
+    lines = text.splitlines()
+    i = 0
+    para: list[str] = []
+    para_line = 0
+
+    def flush() -> None:
+        nonlocal para
+        if para:
+            for sentence in SENTENCE_END.split(" ".join(para)):
+                if normalize(sentence):
+                    out.append((para_line, normalize(sentence)))
+            para = []
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            flush()
+            fence, start, block = stripped[:3], i + 1, [line]
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith(fence):
+                block.append(lines[i])
+                i += 1
+            block.append(lines[i] if i < len(lines) else "")
+            out.append((start, normalize("\n".join(block))))
+            i += 1
+            continue
+        if not stripped or stripped.startswith("#") or stripped in {"---", "***"} or re.fullmatch(r"\|?[\s:|-]+\|?", stripped):
+            flush()
+        elif LIST_ITEM.match(line) or stripped.startswith("|"):
+            flush()
+            start, item = i + 1, [stripped]
+            while (i + 1 < len(lines) and lines[i + 1].strip() and not lines[i + 1].strip().startswith(("#", "|", "```"))
+                   and not LIST_ITEM.match(lines[i + 1]) and not stripped.startswith("|")):
+                i += 1
+                item.append(lines[i].strip())
+            out.append((start, normalize(" ".join(item))))
+        else:
+            if not para:
+                para_line = i + 1
+            para.append(stripped)
+        i += 1
+    flush()
+    return out
+
+
+def scan(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    files = agent_files(root, args.include, args.exclude)
+    rows, sizes = [], []
+    for path, kind in files:
+        text = (root / path).read_text(encoding="utf-8", errors="replace")
+        size = len(text.encode("utf-8"))
+        file_claims = claims(text)
+        sizes.append((size, path, kind, len(file_claims)))
+        for line, claim in file_claims:
+            rows.append({"id": f"c{len(rows) + 1}", "path": path, "line": line, "loaded": kind,
+                         "class": "", "enforced_by": "", "claim": claim})
+    with open(args.ledger, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"{'bytes':>8} {'~tokens':>8} {'claims':>6}  {'loaded':<9} path")
+    for size, path, kind, n in sorted(sizes, reverse=True):
+        print(f"{size:>8} {size // 4:>8} {n:>6}  {kind:<9} {path}")
+    total = sum(s[0] for s in sizes)
+    print(f"{total:>8} {total // 4:>8} {len(rows):>6}  total     {len(sizes)} files -> {args.ledger}")
+    return 0
+
+
+def check(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    with open(args.ledger, newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    problems = []
+    cache: dict[str, str] = {}
+    for row in rows:
+        cls = (row.get("class") or "").strip()
+        where = f"{row['id']} {row['path']}:{row['line']}"
+        if cls not in CLASSES:
+            problems.append(f"{where}: class must be one of {sorted(CLASSES)}, got {cls!r}")
+            continue
+        if not args.pruned:
+            continue
+        if cls == "enforce":
+            checks = [c.strip() for c in (row.get("enforced_by") or "").split(",") if c.strip()]
+            if not checks:
+                problems.append(f"{where}: enforce row needs enforced_by (path of the lint, type, or test)")
+            for c in checks:
+                if not (root / c.split(":")[0].split("::")[0]).exists():
+                    problems.append(f"{where}: enforced_by {c!r} does not exist")
+        if cls in {"restates", "enforce"}:
+            path = root / row["path"]
+            if path.exists():
+                if row["path"] not in cache:
+                    cache[row["path"]] = normalize(path.read_text(encoding="utf-8", errors="replace"))
+                if normalize(row["claim"]) in cache[row["path"]]:
+                    problems.append(f"{where}: {cls} prose is still in the file: {row['claim'][:80]!r}")
+    counts = {c: sum(1 for r in rows if (r.get("class") or "").strip() == c) for c in sorted(CLASSES)}
+    print(f"{len(rows)} claims: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+    for p in problems[:50]:
+        print("FAIL " + p)
+    if len(problems) > 50:
+        print(f"... and {len(problems) - 50} more")
+    return 1 if problems else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scan", help="list agent-facing files and write the claim ledger")
+    s.add_argument("--root", default=".")
+    s.add_argument("--ledger", default="ledger.tsv")
+    s.add_argument("--include", action="append", default=[], help="extra glob to treat as agent-facing")
+    s.add_argument("--exclude", action="append", default=[], help="glob to skip")
+    c = sub.add_parser("check", help="verify every claim is classified")
+    c.add_argument("ledger", nargs="?", default="ledger.tsv")
+    c.add_argument("--root", default=".")
+    c.add_argument("--pruned", action="store_true",
+                   help="also require enforce rows to name an existing check and restates/enforce prose to be deleted")
+    args = parser.parse_args(argv)
+    return scan(args) if args.cmd == "scan" else check(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

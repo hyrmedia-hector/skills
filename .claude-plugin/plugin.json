@@ -1,0 +1,10 @@
+{
+  "name": "hyr-skills",
+  "version": "0.1.0",
+  "description": "Agent skills by hyrmedia-hector.",
+  "author": { "name": "hyrmedia-hector", "url": "https://github.com/hyrmedia-hector" },
+  "homepage": "https://github.com/hyrmedia-hector/skills",
+  "repository": "https://github.com/hyrmedia-hector/skills",
+  "license": "MIT",
+  "keywords": ["skills", "agents-md", "evals"]
+}

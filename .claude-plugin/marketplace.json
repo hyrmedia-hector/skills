@@ -1,0 +1,12 @@
+{
+  "name": "hyrmedia-hector",
+  "owner": { "name": "hyrmedia-hector", "url": "https://github.com/hyrmedia-hector" },
+  "metadata": { "description": "Agent skills by hyrmedia-hector." },
+  "plugins": [
+    {
+      "name": "hyr-skills",
+      "source": "./",
+      "description": "Agent skills by hyrmedia-hector."
+    }
+  ]
+}

@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "skills/prune-agent-docs/scripts"
+sys.path.insert(0, str(SCRIPTS))
+import ablate  # noqa: E402
+import inventory  # noqa: E402
+
+GIT_ENV = {**os.environ, **ablate.FIXED_GIT}
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, capture_output=True, text=True, check=True).stdout
+
+
+def quiet(fn, *args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = fn(*args)
+    return code, out.getvalue()
+
+
+class InventoryTest(unittest.TestCase):
+    def test_claims_split_items_sentences_and_code(self):
+        text = textwrap.dedent("""\
+            # Title
+            Use pnpm. Never npm.
+
+            - Run `pnpm test`
+              before pushing.
+            - Keep files small.
+
+            ```sh
+            pnpm lint
+            ```
+            | a | b |
+            |---|---|
+            | 1 | 2 |
+            """)
+        got = [c for _, c in inventory.claims(text)]
+        self.assertEqual(got, [
+            "Use pnpm.", "Never npm.", "- Run `pnpm test` before pushing.", "- Keep files small.",
+            "```sh pnpm lint ```", "| a | b |", "| 1 | 2 |",
+        ])
+
+    def test_loaded_kinds(self):
+        self.assertEqual(inventory.loaded_kind("AGENTS.md"), "auto")
+        self.assertEqual(inventory.loaded_kind("pkg/api/CLAUDE.md"), "auto")
+        self.assertEqual(inventory.loaded_kind(".cursor/rules/ts.mdc"), "auto")
+        self.assertEqual(inventory.loaded_kind(".claude/skills/x/SKILL.md"), "skill")
+        self.assertEqual(inventory.loaded_kind("docs/arch/overview.md"), "on-demand")
+        self.assertIsNone(inventory.loaded_kind("src/index.ts"))
+        self.assertIsNone(inventory.loaded_kind("README.md"))
+
+    def test_check_gates_classification_then_pruning(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "AGENTS.md").write_text("Use pnpm. Ask before deleting migrations.\n")
+            (root / "lint.sh").write_text("#!/bin/sh\n")
+            ledger = str(root / "ledger.tsv")
+            quiet(inventory.main, ["scan", "--root", d, "--ledger", ledger])
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d])[0], 1)
+
+            rows = Path(ledger).read_text().splitlines()
+            rows[1] = rows[1].replace("\tauto\t\t\t", "\tauto\tenforce\tlint.sh\t")
+            rows[2] = rows[2].replace("\tauto\t\t\t", "\tauto\tjudgment\t\t")
+            Path(ledger).write_text("\n".join(rows) + "\n")
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d])[0], 0)
+
+            code, out = quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])
+            self.assertEqual(code, 1)
+            self.assertIn("prose is still in the file", out)
+
+            (root / "AGENTS.md").write_text("Ask before deleting migrations.\n")
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 0)
+
+
+class PickWinnerTest(unittest.TestCase):
+    def test_larger_text_needs_margin(self):
+        self.assertEqual(ablate.pick_winner([("A", 14.5), ("B", 14), ("C", 13)], 2), "C")
+        self.assertEqual(ablate.pick_winner([("A", 15), ("B", 14), ("C", 13)], 2), "A")
+        self.assertEqual(ablate.pick_winner([("A", 15), ("B", 14), ("C", 12)], 2), "B")
+        self.assertEqual(ablate.pick_winner([("A", 18), ("B", 14), ("C", 12)], 2), "A")
+        self.assertEqual(ablate.pick_winner([("A", 10), ("B", 16), ("C", 12)], 2), "B")
+
+
+FAKE_AGENT = textwrap.dedent("""\
+    import json, os, sys
+    print(json.dumps({"type": "system", "subtype": "init", "plugins": [], "mcp_servers": [],
+                      "agents": ["general-purpose"], "skills": []}))
+    has_doc = os.path.exists("docs/style.md")
+    if has_doc:
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": os.path.abspath("docs/style.md")}}]}}))
+    with open("out.txt", "w") as f:
+        f.write("good\\n" if has_doc else "ok\\n")
+    """)
+PROBE = textwrap.dedent("""\
+    import json, os
+    text = open(os.path.join(os.environ["ABLATE_WORKTREE"], "out.txt")).read()
+    print(json.dumps({"passed": 2 if text == "good\\n" else 1, "total": 2}))
+    """)
+
+
+class AblateEndToEndTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.repo, self.ws = base / "repo", base / "ws"
+        self.repo.mkdir()
+        self.ws.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "src.txt").write_text("code\n")
+        (self.repo / "AGENTS.md").write_text("Run tests.\n")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs/style.md").write_text("Write good.\n" * 20)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "full")
+        git(self.repo, "branch", "cond-full")
+        git(self.repo, "rm", "-q", "docs/style.md")
+        git(self.repo, "commit", "-q", "-m", "min")
+        git(self.repo, "branch", "cond-min")
+        (self.ws / "agent.py").write_text(FAKE_AGENT)
+        (self.ws / "probe.py").write_text(PROBE)
+        (self.ws / "t1.md").write_text("Write out.txt\n")
+        self.prereg = self.ws / "prereg.json"
+        self.prereg.write_text(json.dumps({
+            "repo": "../repo",
+            "conditions": [{"name": "full", "ref": "cond-full"}, {"name": "min", "ref": "cond-min"}],
+            "tasks": [{"id": "t1", "prompt": "t1.md", "probe": f"{sys.executable} probe.py"}],
+            "replicates": 3,
+            "agent": [sys.executable, str(self.ws / "agent.py"), "{prompt}"],
+            "rule": {"metric": "median", "margin": 2},
+        }))
+        self.runs, self.blinded = str(self.ws / "runs"), str(self.ws / "blinded")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ab(self, *args: str):
+        return quiet(ablate.main, ["--prereg", str(self.prereg), *args])
+
+    def test_full_pipeline(self):
+        code, out = self.ab("verify")
+        self.assertEqual(code, 0, out)
+
+        code, out = self.ab("run", "--out", self.runs, "--jobs", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("done "), 6)
+        self.assertEqual(self.ab("run", "--out", self.runs)[1].count("skip "), 6)
+
+        code, out = self.ab("audit", "--out", self.runs)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"docs/style.md\s+on-demand\s+3/3")
+        self.assertRegex(out, r"AGENTS.md\s+auto\s+0/6")
+
+        code, out = self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
+        self.assertEqual(code, 0)
+        scores_path = Path(self.blinded) / "scores.json"
+        scores = json.loads(scores_path.read_text())
+        blob = "".join(p.read_text() for p in Path(self.blinded).rglob("*") if p.is_file())
+        for secret in ("cond-full", "cond-min", "full", "__"):
+            self.assertNotIn(secret, blob)
+        probes = sorted(s["probe"] for s in scores["scores"].values())
+        self.assertEqual(probes, [5.0, 5.0, 5.0, 10.0, 10.0, 10.0])
+
+        for s in scores["scores"].values():
+            s["judge"] = 5
+        scores_path.write_text(json.dumps(scores))
+        code, out = self.ab("verdict", "--out", self.runs, "--scores", str(scores_path))
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"\| full \| \d+ \| .* \| 15.0 \| WINNER \|")
+
+        for s in scores["scores"].values():
+            s["judge"] = 9 if s["probe"] == 5.0 else 5
+        scores_path.write_text(json.dumps(scores))
+        code, out = self.ab("verdict", "--out", self.runs, "--scores", str(scores_path))
+        self.assertIn("| full |", out)
+        self.assertIn("DROP extra text", out)
+        self.assertIn("docs/style.md", out)
+
+    def test_verdict_refuses_edited_prereg(self):
+        self.ab("run", "--out", self.runs)
+        self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
+        data = json.loads(self.prereg.read_text())
+        data["rule"]["margin"] = 0
+        self.prereg.write_text(json.dumps(data))
+        with self.assertRaises(SystemExit) as ctx:
+            self.ab("verdict", "--out", self.runs, "--scores", str(Path(self.blinded) / "scores.json"))
+        self.assertIn("not pre-registered", str(ctx.exception))
+
+    def test_verify_rejects_code_differences_and_workspace_in_repo(self):
+        git(self.repo, "checkout", "-q", "cond-min")
+        (self.repo / "src.txt").write_text("changed\n")
+        git(self.repo, "commit", "-qam", "code change")
+        code, out = self.ab("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("non-text file src.txt", out)
+
+    def test_audit_flags_surface_leak(self):
+        self.ab("run", "--out", self.runs)
+        t = next(Path(self.runs).glob("t1__min__1")) / "transcript.jsonl"
+        lines = t.read_text().splitlines()
+        init = json.loads(lines[0])
+        init["plugins"] = [{"name": "user-plugin"}]
+        t.write_text("\n".join([json.dumps(init), *lines[1:]]) + "\n")
+        code, out = self.ab("audit", "--out", self.runs)
+        self.assertEqual(code, 1)
+        self.assertIn("LEAK", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
