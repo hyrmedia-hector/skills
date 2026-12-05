@@ -79,10 +79,18 @@ class InventoryTest(unittest.TestCase):
 
             code, out = quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])
             self.assertEqual(code, 1)
-            self.assertIn("prose is still in the file", out)
+            self.assertIn("prose is still in agent-facing text", out)
 
             (root / "AGENTS.md").write_text("Ask before deleting migrations.\n")
             self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 0)
+
+            (root / "docs").mkdir()
+            (root / "docs/a.md").write_text("Then Use\n")  # claim split across two files is not a match
+            (root / "docs/b.md").write_text("pnpm. Done.\n")
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 0)
+
+            (root / "docs/tooling.md").write_text("* Use pnpm.\n")  # moved file, new list marker
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 1)
 
 
 class PickWinnerTest(unittest.TestCase):
@@ -102,11 +110,16 @@ FAKE_AGENT = textwrap.dedent("""\
     if has_doc:
         print(json.dumps({"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "Read", "input": {"file_path": os.path.abspath("docs/style.md")}}]}}))
+    print(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Write", "input": {"file_path": os.path.abspath("docs/never.md")}}]}}))
     with open("out.txt", "w") as f:
         f.write("good\\n" if has_doc else "ok\\n")
+    os.system("git add -A && git commit -qm solution")
     """)
 PROBE = textwrap.dedent("""\
     import json, os
+    os.chdir(os.environ["ABLATE_WORKTREE"])
+    open(os.path.join(os.environ["ABLATE_ARTIFACTS"], "report.txt"), "w").write("ok")
     text = open(os.path.join(os.environ["ABLATE_WORKTREE"], "out.txt")).read()
     print(json.dumps({"passed": 2 if text == "good\\n" else 1, "total": 2}))
     """)
@@ -124,6 +137,7 @@ class AblateEndToEndTest(unittest.TestCase):
         (self.repo / "AGENTS.md").write_text("Run tests.\n")
         (self.repo / "docs").mkdir()
         (self.repo / "docs/style.md").write_text("Write good.\n" * 20)
+        (self.repo / "docs/never.md").write_text("Unread.\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "full")
         git(self.repo, "branch", "cond-full")
@@ -136,21 +150,26 @@ class AblateEndToEndTest(unittest.TestCase):
         self.prereg = self.ws / "prereg.json"
         self.prereg.write_text(json.dumps({
             "repo": "../repo",
-            "conditions": [{"name": "full", "ref": "cond-full"}, {"name": "min", "ref": "cond-min"}],
+            "conditions": [{"name": "full", "ref": git(self.repo, "rev-parse", "cond-full").strip()},
+                           {"name": "min", "ref": git(self.repo, "rev-parse", "cond-min").strip()}],
             "tasks": [{"id": "t1", "prompt": "t1.md", "probe": f"{sys.executable} probe.py"}],
             "replicates": 3,
             "agent": [sys.executable, str(self.ws / "agent.py"), "{prompt}"],
             "rule": {"metric": "median", "margin": 2},
         }))
         self.runs, self.blinded = str(self.ws / "runs"), str(self.ws / "blinded")
+        self.cwd = os.getcwd()
 
     def tearDown(self):
+        os.chdir(self.cwd)
         self.tmp.cleanup()
 
     def ab(self, *args: str):
         return quiet(ablate.main, ["--prereg", str(self.prereg), *args])
 
     def test_full_pipeline(self):
+        os.chdir(self.ws)
+        self.runs = "runs"  # relative, as by default; the probe chdirs before writing artifacts
         code, out = self.ab("verify")
         self.assertEqual(code, 0, out)
 
@@ -163,13 +182,15 @@ class AblateEndToEndTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"docs/style.md\s+on-demand\s+3/3")
         self.assertRegex(out, r"AGENTS.md\s+auto\s+0/6")
+        self.assertRegex(out, r"docs/never.md\s+on-demand\s+0/6\s+NEVER OPENED")
+        self.assertIn("+good", (next(Path(self.runs).glob("t1__full__1")) / "diff.patch").read_text())
 
         code, out = self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
         self.assertEqual(code, 0)
         scores_path = Path(self.blinded) / "scores.json"
         scores = json.loads(scores_path.read_text())
         blob = "".join(p.read_text() for p in Path(self.blinded).rglob("*") if p.is_file())
-        for secret in ("cond-full", "cond-min", "full", "__"):
+        for secret in ("full", "__", *(c["ref"][:7] for c in json.loads(self.prereg.read_text())["conditions"])):
             self.assertNotIn(secret, blob)
         probes = sorted(s["probe"] for s in scores["scores"].values())
         self.assertEqual(probes, [5.0, 5.0, 5.0, 10.0, 10.0, 10.0])
@@ -188,6 +209,7 @@ class AblateEndToEndTest(unittest.TestCase):
         self.assertIn("| full |", out)
         self.assertIn("DROP extra text", out)
         self.assertIn("docs/style.md", out)
+        self.assertIn("| git apply", out)
 
     def test_verdict_refuses_edited_prereg(self):
         self.ab("run", "--out", self.runs)
@@ -199,10 +221,41 @@ class AblateEndToEndTest(unittest.TestCase):
             self.ab("verdict", "--out", self.runs, "--scores", str(Path(self.blinded) / "scores.json"))
         self.assertIn("not pre-registered", str(ctx.exception))
 
+    def test_prereg_rejects_movable_refs(self):
+        data = json.loads(self.prereg.read_text())
+        data["conditions"][0]["ref"] = "cond-full"
+        self.prereg.write_text(json.dumps(data))
+        with self.assertRaises(SystemExit) as ctx:
+            self.ab("verify")
+        self.assertIn("40-char commit SHA", str(ctx.exception))
+
+    def test_verify_rejects_task_already_solved_in_snapshot(self):
+        (self.ws / "probe.py").write_text("print('{\"passed\": 2, \"total\": 2}')\n")
+        code, out = self.ab("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("probe already passes", out)
+
+    def test_verify_rejects_code_moved_into_skill_dir(self):
+        git(self.repo, "checkout", "-q", "cond-min")
+        (self.repo / ".claude/skills/x").mkdir(parents=True)
+        git(self.repo, "mv", "docs/never.md", "docs/n\u00e9ver.md")  # quoted path, still text-only
+        git(self.repo, "mv", "src.txt", ".claude/skills/x/src.txt")
+        git(self.repo, "commit", "-qm", "move code")
+        data = json.loads(self.prereg.read_text())
+        data["conditions"][1]["ref"] = git(self.repo, "rev-parse", "HEAD").strip()
+        self.prereg.write_text(json.dumps(data))
+        code, out = self.ab("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("non-text file src.txt", out)
+        self.assertEqual(out.count("non-text file"), 1, out)
+
     def test_verify_rejects_code_differences_and_workspace_in_repo(self):
         git(self.repo, "checkout", "-q", "cond-min")
         (self.repo / "src.txt").write_text("changed\n")
         git(self.repo, "commit", "-qam", "code change")
+        data = json.loads(self.prereg.read_text())
+        data["conditions"][1]["ref"] = git(self.repo, "rev-parse", "HEAD").strip()
+        self.prereg.write_text(json.dumps(data))
         code, out = self.ab("verify")
         self.assertEqual(code, 1)
         self.assertIn("non-text file src.txt", out)

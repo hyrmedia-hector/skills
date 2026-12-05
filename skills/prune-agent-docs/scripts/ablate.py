@@ -39,6 +39,8 @@ FIXED_GIT = {
     "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
 }
 SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
 class Prereg:
@@ -62,6 +64,8 @@ class Prereg:
         names = [c["name"] for c in self.conditions]
         if len(set(names)) != len(names) or len(names) < 2:
             sys.exit("prereg: need at least two uniquely named conditions")
+        if not all(FULL_SHA.match(c["ref"]) for c in self.conditions):
+            sys.exit("prereg: each condition ref must be a full 40-char commit SHA, so the hash pins the code")
         if data["rule"].get("metric", "median") != "median":
             sys.exit("prereg: only rule.metric=median is supported")
 
@@ -80,6 +84,36 @@ def text_bytes(p: Prereg, ref: str) -> dict[str, int]:
     return files
 
 
+def materialize(p: Prereg, ref: str, env: dict) -> Path:
+    """Fresh, history-free copy of ref: no branch names, no SHAs, no log to read."""
+    work = Path(tempfile.mkdtemp(prefix="ablate-")) / "repo"
+    work.mkdir()
+    archive = subprocess.run(["git", "archive", ref], cwd=p.repo, capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x"], cwd=work, input=archive, check=True)
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *args], cwd=work, env=env, check=True, capture_output=True)
+    if p.setup:
+        subprocess.run(p.setup, shell=True, cwd=work, env=env, check=True, capture_output=True)
+    return work
+
+
+def run_probe(p: Prereg, task: dict, work: Path, artifacts: Path, env: dict) -> tuple[dict, str]:
+    probe = {"passed": 0, "total": 1, "exit": None}
+    artifacts = artifacts.resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
+    res = subprocess.run(task["probe"], shell=True, cwd=p.dir, capture_output=True, text=True,
+                         env={**env, "ABLATE_WORKTREE": str(work), "ABLATE_ARTIFACTS": str(artifacts)},
+                         timeout=p.timeout)
+    probe["exit"] = res.returncode
+    last = next((l for l in reversed(res.stdout.splitlines()) if l.strip().startswith("{")), None)
+    try:
+        parsed = json.loads(last) if last else {}
+        probe.update(passed=int(parsed["passed"]), total=max(1, int(parsed["total"])))
+    except (ValueError, KeyError, TypeError):
+        probe.update(passed=1 if res.returncode == 0 else 0, total=1)
+    return probe, res.stdout + res.stderr
+
+
 def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
     problems = []
     sizes = []
@@ -88,7 +122,7 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
         sizes.append(sum(text_bytes(p, c["ref"]).values()))
         print(f"{c['name']:<6} {c['ref']:<24} {p.git('rev-parse', c['ref']).strip()[:12]}  {sizes[-1]:>8} text bytes")
     for a, b in zip(refs, refs[1:]):
-        for path in p.git("diff", "--name-only", a, b).splitlines():
+        for path in filter(None, p.git("diff", "--name-only", "--no-renames", "-z", a, b).split("\0")):
             if not loaded_kind(path):
                 problems.append(f"{a}..{b} changes non-text file {path}")
     for (a, sa), (b, sb) in zip(zip(refs, sizes), zip(refs[1:], sizes[1:])):
@@ -96,6 +130,15 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
             problems.append(f"conditions must be ordered largest text first: {a} ({sa}) <= {b} ({sb})")
     if p.dir == p.repo or p.repo in p.dir.parents:
         problems.append(f"{p.dir} is inside the repo; keep prereg, prompts, and probes where agents cannot read them")
+    env = {**os.environ, **FIXED_GIT}
+    for t in p.tasks:
+        for c in p.conditions if t.get("probe") else []:
+            work = materialize(p, c["ref"], env)
+            probe, _ = run_probe(p, t, work, work.parent / "artifacts", env)
+            shutil.rmtree(work.parent, ignore_errors=True)
+            if probe["passed"] >= probe["total"]:
+                problems.append(f"task {t['id']} probe already passes on {c['name']} before any agent runs; "
+                                "build conditions on a snapshot from before the task's fix")
     for msg in problems:
         print("FAIL " + msg)
     if not problems:
@@ -108,15 +151,9 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> str:
     if (run_dir / "meta.json").exists():
         return f"skip {run_dir.name}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="ablate-")) / "repo"
-    work.mkdir()
     env = {**os.environ, **FIXED_GIT}
-    archive = subprocess.run(["git", "archive", cond["ref"]], cwd=p.repo, capture_output=True, check=True).stdout
-    subprocess.run(["tar", "-x"], cwd=work, input=archive, check=True)
-    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
-        subprocess.run(["git", *args], cwd=work, env=env, check=True, capture_output=True)
-    if p.setup:
-        subprocess.run(p.setup, shell=True, cwd=work, env=env, check=True, capture_output=True)
+    work = materialize(p, cond["ref"], env)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
     prompt = p.task_prompt(task)
     argv = [a.replace("{prompt}", prompt).replace("{model}", p.model) for a in p.agent]
     started = time.time()
@@ -128,23 +165,14 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> str:
             code = "timeout"
     seconds = round(time.time() - started, 1)
     subprocess.run(["git", "add", "-A"], cwd=work, env=env, check=True)
-    diff = subprocess.run(["git", "diff", "--cached", "HEAD"], cwd=work, capture_output=True, text=True).stdout
+    diff = subprocess.run(["git", "diff", "--cached", base], cwd=work, capture_output=True, text=True).stdout
     (run_dir / "diff.patch").write_text(diff)
     artifacts = run_dir / "artifacts"
     artifacts.mkdir(exist_ok=True)
     probe = {"passed": 0, "total": 1, "exit": None}
     if task.get("probe"):
-        res = subprocess.run(task["probe"], shell=True, cwd=p.dir, capture_output=True, text=True,
-                             env={**env, "ABLATE_WORKTREE": str(work), "ABLATE_ARTIFACTS": str(artifacts)},
-                             timeout=p.timeout)
-        (run_dir / "probe.log").write_text(res.stdout + res.stderr)
-        probe["exit"] = res.returncode
-        last = next((l for l in reversed(res.stdout.splitlines()) if l.strip().startswith("{")), None)
-        try:
-            parsed = json.loads(last) if last else {}
-            probe.update(passed=int(parsed["passed"]), total=max(1, int(parsed["total"])))
-        except (ValueError, KeyError, TypeError):
-            probe.update(passed=1 if res.returncode == 0 else 0, total=1)
+        probe, log = run_probe(p, task, work, artifacts, env)
+        (run_dir / "probe.log").write_text(log)
     (run_dir / "probe.json").write_text(json.dumps(probe))
     meta = {"task": task["id"], "condition": cond["name"], "ref": cond["ref"], "rep": rep,
             "ref_sha": p.git("rev-parse", cond["ref"]).strip(), "prereg_sha256": p.sha256,
@@ -200,7 +228,7 @@ def cmd_audit(p: Prereg, args: argparse.Namespace) -> int:
     for run_dir, meta in runs:
         events = transcript_events(run_dir / "transcript.jsonl")
         uses = tool_uses(events)
-        haystack = json.dumps([u.get("input") for u in uses]) if uses else (run_dir / "transcript.jsonl").read_text(errors="replace")
+        haystack = json.dumps([u.get("input") for u in uses if u.get("name") not in WRITE_TOOLS]) if uses else (run_dir / "transcript.jsonl").read_text(errors="replace")
         opened = sorted(f for f in under_test if f in haystack)
         skills = sorted({u["input"].get("skill", "") for u in uses if u.get("name") == "Skill"} - {""})
         init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
@@ -267,6 +295,11 @@ def cmd_blind(p: Prereg, args: argparse.Namespace) -> int:
         (dest / "probe.json").write_text(json.dumps({"passed": probe["passed"], "total": probe["total"]}))
         if (run_dir / "artifacts").is_dir():
             shutil.copytree(run_dir / "artifacts", dest / "artifacts")
+            for f in (dest / "artifacts").rglob("*"):
+                try:
+                    f.is_file() and f.write_text(scrub(f.read_text(encoding="utf-8"), strip))
+                except UnicodeDecodeError:
+                    pass  # binary artifact: judged as built
         key[bid] = run_dir.name
         scores[bid] = {"task": meta["task"],
                        "probe": round(p.probe_max * probe["passed"] / probe["total"], 2), "judge": None}
@@ -323,8 +356,11 @@ def cmd_verdict(p: Prereg, args: argparse.Namespace) -> int:
         print(f"| {name} | {size} | {per_task} | {med:.1f} | {verdict} |")
     print(f"\nrule: larger text set kept only if its median beats the smaller winner by >= {p.margin}")
     win_ref = next(c["ref"] for c in p.conditions if c["name"] == winner)
-    drop = p.git("diff", "--name-status", win_ref, p.conditions[0]["ref"]).strip()
-    print(f"winner: {winner}. Text in {p.conditions[0]['name']} but not in {winner} (delete it):\n{drop or '(none)'}")
+    largest = p.conditions[0]["ref"]
+    drop = p.git("diff", "--stat", largest, win_ref).strip()
+    print(f"winner: {winner}. Text in {p.conditions[0]['name']} that fails the rule:\n{drop or '(none)'}")
+    if drop:
+        print(f"apply on the pruned branch: git diff --binary --no-textconv {largest} {win_ref} | git apply")
     return 0
 
 
