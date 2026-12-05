@@ -168,8 +168,11 @@ def check(args: argparse.Namespace) -> int:
         rows = list(csv.DictReader(fh, delimiter="\t"))
     problems = []
     # Deleted prose must be gone from every agent-facing file, whatever its list marker.
-    current = " ".join(normalize(LIST_ITEM.sub("", l)) for path, _ in agent_files(root, [], [])
-                       for l in (root / path).read_text(encoding="utf-8", errors="replace").splitlines())
+    paths = {path for path, _ in agent_files(root, args.include, args.exclude)}
+    paths |= {r["path"] for r in rows if (root / r["path"]).is_file()}
+    current = [normalize(" ".join(LIST_ITEM.sub("", l) for l in
+                                  (root / path).read_text(encoding="utf-8", errors="replace").splitlines()))
+               for path in sorted(paths)]
     for row in rows:
         cls = (row.get("class") or "").strip()
         where = f"{row['id']} {row['path']}:{row['line']}"
@@ -185,7 +188,7 @@ def check(args: argparse.Namespace) -> int:
             for c in checks:
                 if not (root / c.split(":")[0].split("::")[0]).exists():
                     problems.append(f"{where}: enforced_by {c!r} does not exist")
-        if cls in {"restates", "enforce"} and normalize(LIST_ITEM.sub("", row["claim"])) in current:
+        if cls in {"restates", "enforce"} and any(normalize(LIST_ITEM.sub("", row["claim"])) in text for text in current):
             problems.append(f"{where}: {cls} prose is still in agent-facing text: {row['claim'][:80]!r}")
     counts = {c: sum(1 for r in rows if (r.get("class") or "").strip() == c) for c in sorted(CLASSES)}
     print(f"{len(rows)} claims: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
@@ -207,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check", help="verify every claim is classified")
     c.add_argument("ledger", nargs="?", default="ledger.tsv")
     c.add_argument("--root", default=".")
+    c.add_argument("--include", action="append", default=[], help="same --include globs given to scan")
+    c.add_argument("--exclude", action="append", default=[], help="same --exclude globs given to scan")
     c.add_argument("--pruned", action="store_true",
                    help="also require enforce rows to name an existing check and restates/enforce prose to be deleted")
     args = parser.parse_args(argv)

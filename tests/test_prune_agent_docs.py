@@ -85,6 +85,10 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 0)
 
             (root / "docs").mkdir()
+            (root / "docs/a.md").write_text("Then Use\n")  # claim split across two files is not a match
+            (root / "docs/b.md").write_text("pnpm. Done.\n")
+            self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 0)
+
             (root / "docs/tooling.md").write_text("* Use pnpm.\n")  # moved file, new list marker
             self.assertEqual(quiet(inventory.main, ["check", ledger, "--root", d, "--pruned"])[0], 1)
 
@@ -224,6 +228,18 @@ class AblateEndToEndTest(unittest.TestCase):
         code, out = self.ab("verify")
         self.assertEqual(code, 1)
         self.assertIn("probe already passes", out)
+
+    def test_verify_rejects_code_moved_into_skill_dir(self):
+        git(self.repo, "checkout", "-q", "cond-min")
+        (self.repo / ".claude/skills/x").mkdir(parents=True)
+        git(self.repo, "mv", "src.txt", ".claude/skills/x/src.txt")
+        git(self.repo, "commit", "-qm", "move code")
+        data = json.loads(self.prereg.read_text())
+        data["conditions"][1]["ref"] = git(self.repo, "rev-parse", "HEAD").strip()
+        self.prereg.write_text(json.dumps(data))
+        code, out = self.ab("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("non-text file src.txt", out)
 
     def test_verify_rejects_code_differences_and_workspace_in_repo(self):
         git(self.repo, "checkout", "-q", "cond-min")
