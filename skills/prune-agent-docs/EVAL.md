@@ -8,13 +8,13 @@ Make a directory **outside** the repo (for example `../<repo>-ablate/`). Agents 
 
 ## Conditions
 
-Create three branches from the pruned commit. They differ **only** in agent-facing text:
+Pick the tasks first (next section). Build three commits on one code snapshot from **before** every task's fix, each carrying a different set of the pruned text. They differ **only** in agent-facing text:
 
 - `A`: every surviving instruction, skill, rule, and doc.
 - `B`: domain-only: the `judgment` rows about what the system is and why (business rules, invariants, architecture intent). Workflow, style, and process text removed; skills removed.
 - `C`: a minimal root file (build, test, and run commands at most), zero skills, zero extra docs.
 
-`ablate.py verify` checks that consecutive conditions differ only in agent-facing files and are ordered largest first.
+`ablate.py verify` checks that consecutive conditions differ only in agent-facing files, are ordered largest first, and that no probe already passes before an agent runs.
 
 ## Tasks
 
@@ -32,9 +32,9 @@ Write `prereg.json` in the workspace **before the first run**:
 {
   "repo": "../my-repo",
   "conditions": [
-    {"name": "A", "ref": "ablate/A"},
-    {"name": "B", "ref": "ablate/B"},
-    {"name": "C", "ref": "ablate/C"}
+    {"name": "A", "ref": "<full commit SHA>"},
+    {"name": "B", "ref": "<full commit SHA>"},
+    {"name": "C", "ref": "<full commit SHA>"}
   ],
   "tasks": [{"id": "t1", "prompt": "tasks/t1.md", "probe": "bash tasks/t1-probe.sh"}],
   "replicates": 3,
@@ -44,7 +44,7 @@ Write `prereg.json` in the workspace **before the first run**:
 }
 ```
 
-The rule: each run scores `probe + judge` (0 to 20). Starting from the smallest condition, a larger text set wins only when its median beats the current winner's by at least `margin`. Ties go to less text. Every run stamps the prereg hash; `verdict` refuses if `prereg.json` changed after the runs.
+The rule: each run scores `probe + judge` (0 to 20). Starting from the smallest condition, a larger text set wins only when its median beats the current winner's by at least `margin`. Ties go to less text. Refs are full commit SHAs, so the hash pins the code too. Every run stamps the prereg hash; `verdict` refuses if `prereg.json` changed after the runs.
 
 `agent` overrides the runner argv (`{prompt}` and `{model}` are substituted). The default runs Claude Code headless with user settings, user plugins, and user MCP servers excluded. For another harness, write its isolated headless command.
 
@@ -83,4 +83,4 @@ Judge with a **different model** from the runner, in a fresh session that sees o
 ablate.py verdict
 ```
 
-It checks the prereg hash and the replicate count, prints the scorecard (per-task medians with raw scores, overall median, `WINNER` or `DROP`), and lists the files to delete. The verdict is final for this prereg; changing the rule means a new prereg and new runs.
+It checks the prereg hash and the replicate count, prints the scorecard (per-task medians with raw scores, overall median, `WINNER` or `DROP`), and prints the patch command that removes the losing text. The verdict is final for this prereg; changing the rule means a new prereg and new runs.

@@ -20,11 +20,14 @@ AUTO_LOADED = [
     "CLAUDE.md", "**/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "**/AGENTS.md",
     "GEMINI.md", ".cursorrules", ".windsurfrules", ".github/copilot-instructions.md",
     ".cursor/rules/**", ".github/instructions/**", ".clinerules", ".clinerules/**",
+    ".claude/rules/**/*.md",
 ]
-# Skill bodies: the description is always loaded, the body on invocation.
+# Skill bodies: the description is always loaded, the body on invocation. Agent skill
+# directories count whole (scripts included), so removing a skill is a text-only change.
 SKILLS = [
-    "**/skills/**/*.md", ".claude/commands/**", ".claude/agents/**",
-    ".agents/**", ".codex/**", ".cursor/commands/**",
+    ".claude/skills/**", ".agents/skills/**", ".cursor/skills/**", ".codex/skills/**",
+    "**/skills/**/*.md", ".claude/commands/**/*.md", ".claude/agents/**/*.md",
+    ".cursor/commands/**/*.md", ".codex/prompts/**/*.md",
 ]
 # Reached only when a pointer or the agent's own search leads there.
 ON_DEMAND = [
@@ -164,7 +167,9 @@ def check(args: argparse.Namespace) -> int:
     with open(args.ledger, newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh, delimiter="\t"))
     problems = []
-    cache: dict[str, str] = {}
+    # Deleted prose must be gone from every agent-facing file, whatever its list marker.
+    current = " ".join(normalize(LIST_ITEM.sub("", l)) for path, _ in agent_files(root, [], [])
+                       for l in (root / path).read_text(encoding="utf-8", errors="replace").splitlines())
     for row in rows:
         cls = (row.get("class") or "").strip()
         where = f"{row['id']} {row['path']}:{row['line']}"
@@ -180,13 +185,8 @@ def check(args: argparse.Namespace) -> int:
             for c in checks:
                 if not (root / c.split(":")[0].split("::")[0]).exists():
                     problems.append(f"{where}: enforced_by {c!r} does not exist")
-        if cls in {"restates", "enforce"}:
-            path = root / row["path"]
-            if path.exists():
-                if row["path"] not in cache:
-                    cache[row["path"]] = normalize(path.read_text(encoding="utf-8", errors="replace"))
-                if normalize(row["claim"]) in cache[row["path"]]:
-                    problems.append(f"{where}: {cls} prose is still in the file: {row['claim'][:80]!r}")
+        if cls in {"restates", "enforce"} and normalize(LIST_ITEM.sub("", row["claim"])) in current:
+            problems.append(f"{where}: {cls} prose is still in agent-facing text: {row['claim'][:80]!r}")
     counts = {c: sum(1 for r in rows if (r.get("class") or "").strip() == c) for c in sorted(CLASSES)}
     print(f"{len(rows)} claims: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
     for p in problems[:50]:
