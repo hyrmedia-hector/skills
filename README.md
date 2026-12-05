@@ -26,6 +26,10 @@ Plugin skills are namespaced: `/hyr-skills:prune-agent-docs`.
 |---|---|
 | [`prune-agent-docs`](skills/prune-agent-docs/SKILL.md) | Audits `AGENTS.md`, `CLAUDE.md`, skills, cursor rules, and spec docs. Moves every enforceable rule into lints, types, and tests, then runs a pre-registered, blinded ablation eval (3 conditions x 3 replicates) and deletes the text that does not earn its context window. User-invoked: type `/prune-agent-docs`. Needs `python3` (3.9+) and `git`; the default eval runner is Claude Code headless (`claude -p`). |
 
+## Credits
+
+`prune-agent-docs` started from a prompt that Lauren Tan ([@poteto](https://github.com/poteto)) posted on X.
+
 ## Develop
 
 ```sh
