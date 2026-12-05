@@ -118,6 +118,8 @@ FAKE_AGENT = textwrap.dedent("""\
     """)
 PROBE = textwrap.dedent("""\
     import json, os
+    os.chdir(os.environ["ABLATE_WORKTREE"])
+    open(os.path.join(os.environ["ABLATE_ARTIFACTS"], "report.txt"), "w").write("ok")
     text = open(os.path.join(os.environ["ABLATE_WORKTREE"], "out.txt")).read()
     print(json.dumps({"passed": 2 if text == "good\\n" else 1, "total": 2}))
     """)
@@ -156,14 +158,18 @@ class AblateEndToEndTest(unittest.TestCase):
             "rule": {"metric": "median", "margin": 2},
         }))
         self.runs, self.blinded = str(self.ws / "runs"), str(self.ws / "blinded")
+        self.cwd = os.getcwd()
 
     def tearDown(self):
+        os.chdir(self.cwd)
         self.tmp.cleanup()
 
     def ab(self, *args: str):
         return quiet(ablate.main, ["--prereg", str(self.prereg), *args])
 
     def test_full_pipeline(self):
+        os.chdir(self.ws)
+        self.runs = "runs"  # relative, as by default; the probe chdirs before writing artifacts
         code, out = self.ab("verify")
         self.assertEqual(code, 0, out)
 
@@ -232,6 +238,7 @@ class AblateEndToEndTest(unittest.TestCase):
     def test_verify_rejects_code_moved_into_skill_dir(self):
         git(self.repo, "checkout", "-q", "cond-min")
         (self.repo / ".claude/skills/x").mkdir(parents=True)
+        git(self.repo, "mv", "docs/never.md", "docs/n\u00e9ver.md")  # quoted path, still text-only
         git(self.repo, "mv", "src.txt", ".claude/skills/x/src.txt")
         git(self.repo, "commit", "-qm", "move code")
         data = json.loads(self.prereg.read_text())
@@ -240,6 +247,7 @@ class AblateEndToEndTest(unittest.TestCase):
         code, out = self.ab("verify")
         self.assertEqual(code, 1)
         self.assertIn("non-text file src.txt", out)
+        self.assertEqual(out.count("non-text file"), 1, out)
 
     def test_verify_rejects_code_differences_and_workspace_in_repo(self):
         git(self.repo, "checkout", "-q", "cond-min")

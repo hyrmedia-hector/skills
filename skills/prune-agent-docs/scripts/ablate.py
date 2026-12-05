@@ -99,6 +99,7 @@ def materialize(p: Prereg, ref: str, env: dict) -> Path:
 
 def run_probe(p: Prereg, task: dict, work: Path, artifacts: Path, env: dict) -> tuple[dict, str]:
     probe = {"passed": 0, "total": 1, "exit": None}
+    artifacts = artifacts.resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(task["probe"], shell=True, cwd=p.dir, capture_output=True, text=True,
                          env={**env, "ABLATE_WORKTREE": str(work), "ABLATE_ARTIFACTS": str(artifacts)},
@@ -121,7 +122,7 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
         sizes.append(sum(text_bytes(p, c["ref"]).values()))
         print(f"{c['name']:<6} {c['ref']:<24} {p.git('rev-parse', c['ref']).strip()[:12]}  {sizes[-1]:>8} text bytes")
     for a, b in zip(refs, refs[1:]):
-        for path in p.git("diff", "--name-only", "--no-renames", a, b).splitlines():
+        for path in filter(None, p.git("diff", "--name-only", "--no-renames", "-z", a, b).split("\0")):
             if not loaded_kind(path):
                 problems.append(f"{a}..{b} changes non-text file {path}")
     for (a, sa), (b, sb) in zip(zip(refs, sizes), zip(refs[1:], sizes[1:])):
@@ -359,7 +360,7 @@ def cmd_verdict(p: Prereg, args: argparse.Namespace) -> int:
     drop = p.git("diff", "--stat", largest, win_ref).strip()
     print(f"winner: {winner}. Text in {p.conditions[0]['name']} that fails the rule:\n{drop or '(none)'}")
     if drop:
-        print(f"apply on the pruned branch: git diff --binary {largest} {win_ref} | git apply")
+        print(f"apply on the pruned branch: git diff --binary --no-textconv {largest} {win_ref} | git apply")
     return 0
 
 
