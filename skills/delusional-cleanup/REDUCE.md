@@ -1,6 +1,6 @@
 # Halving a codebase safely
 
-Step-5 reference for [`harden-codebase`](SKILL.md). Work top-down through the ladder so architectural simplification carries as much of the reduction as possible before structural compaction closes the gap. Run the full **gate** (including UI/platform builds excluded from fast unit targets) after every stage.
+Step-5 reference for [`delusional-cleanup`](SKILL.md). Work top-down through the ladder so architectural simplification carries as much of the reduction as possible before structural compaction closes the gap. Run the full **gate** (including UI/platform builds excluded from fast unit targets) after every stage.
 
 ## 1. Delete verified dead code
 

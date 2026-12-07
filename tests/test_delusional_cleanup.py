@@ -12,7 +12,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parent.parent / "skills/harden-codebase/scripts"
+SCRIPTS = Path(__file__).resolve().parent.parent / "skills/delusional-cleanup/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import baseline  # noqa: E402
 import invariants  # noqa: E402
