@@ -1,10 +1,10 @@
 ---
-name: harden-codebase
+name: delusional-cleanup
 description: Audit a codebase in four verifiable passes — prove implicit invariants with Z3 and fix every counterexample, accelerate release-mode hot paths, turn historical bug fixes into shrinking property tests, and cut source LOC in half without regressions.
 disable-model-invocation: true
 ---
 
-# Harden codebase
+# Delusional cleanup
 
 Run four coupled engineering passes on a branch and hold every claim to a machine-checked **gate**: the repo's full build, strict lint, and test commands (including platform or UI targets excluded from fast unit runners). Keep scratch ledgers outside the repo (or clean them before committing).
 
