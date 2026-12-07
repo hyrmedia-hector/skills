@@ -1,6 +1,6 @@
 # Formal invariants with Z3
 
-Step-2 reference for [`harden-codebase`](SKILL.md). `scripts/invariants.py` executes SMT-LIB2 proofs and checks expected solver outcomes; this guide covers what to prove and how to keep encodings fast and sound.
+Step-2 reference for [`delusional-cleanup`](SKILL.md). `scripts/invariants.py` executes SMT-LIB2 proofs and checks expected solver outcomes; this guide covers what to prove and how to keep encodings fast and sound.
 
 ## Where implicit invariants hide
 

@@ -1,6 +1,6 @@
 # Release benchmarks and property testing
 
-Reference for steps 1, 3, and 4 of [`harden-codebase`](SKILL.md).
+Reference for steps 1, 3, and 4 of [`delusional-cleanup`](SKILL.md).
 
 ## Release-mode benchmarking
 
