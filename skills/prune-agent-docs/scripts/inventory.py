@@ -2,6 +2,7 @@
 """Inventory agent-facing text and track every claim in a ledger.
 
   scan   list agent-facing files with sizes and write ledger.tsv, one row per claim
+  classify  set classes and check paths for groups of claim IDs
   check  fail until every row is classified (and, with --pruned, until the prose is gone)
 """
 from __future__ import annotations
@@ -138,6 +139,13 @@ def claims(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def write_ledger(path: str, rows: list[dict]) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def scan(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     files = agent_files(root, args.include, args.exclude)
@@ -158,10 +166,7 @@ def scan(args: argparse.Namespace) -> int:
             rows.append({"id": claim_id, "path": path, "line": line, "loaded": kind,
                          "class": "", "enforced_by": "", "claim": claim})
     if not args.totals_only:
-        with open(args.ledger, "w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(rows)
+        write_ledger(args.ledger, rows)
     total = sum(s[0] for s in sizes)
     if args.compact or args.totals_only:
         count = sum(s[3] for s in sizes)
@@ -171,6 +176,29 @@ def scan(args: argparse.Namespace) -> int:
     for size, path, kind, n in sorted(sizes, reverse=True):
         print(f"{size:>8} {size // 4:>8} {n:>6}  {kind:<9} {path}")
     print(f"{total:>8} {total // 4:>8} {len(rows):>6}  total     {len(sizes)} files -> {args.ledger}")
+    return 0
+
+
+def classify(args: argparse.Namespace) -> int:
+    with open(args.ledger, newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        rows = list(reader)
+        if reader.fieldnames != FIELDS or any(None in row for row in rows):
+            sys.exit("expected a ledger from scan")
+    remaining = {row["id"]: row for row in rows}
+    groups = [("restates", "", args.restates), ("judgment", "", args.judgment)]
+    for path, *ids in args.enforce:
+        if not ids:
+            sys.exit("--enforce needs a check path followed by claim IDs")
+        groups.append(("enforce", path, ids))
+    for cls, path, ids in groups:
+        for cid in ids:
+            row = remaining.pop(cid, None)
+            if row is None:
+                sys.exit(f"unknown or repeated claim ID: {cid}")
+            row["class"], row["enforced_by"] = cls, path
+    write_ledger(args.ledger, rows)
+    print(f"updated {len(rows) - len(remaining)} of {len(rows)} claims")
     return 0
 
 
@@ -222,6 +250,12 @@ def main(argv: list[str] | None = None) -> int:
     view.add_argument("--totals-only", action="store_true", help="print totals without writing a ledger")
     s.add_argument("--include", action="append", default=[], help="extra glob to treat as agent-facing")
     s.add_argument("--exclude", action="append", default=[], help="glob to skip")
+    group = sub.add_parser("classify", help="update ledger rows by claim ID")
+    group.add_argument("ledger")
+    group.add_argument("--restates", action="extend", nargs="+", default=[], metavar="ID")
+    group.add_argument("--judgment", action="extend", nargs="+", default=[], metavar="ID")
+    group.add_argument("--enforce", action="append", nargs="+", default=[], metavar=("PATH", "ID"),
+                       help="check path followed by claim IDs, repeat for each check")
     c = sub.add_parser("check", help="verify every claim is classified")
     c.add_argument("ledger", nargs="?", default="ledger.tsv")
     c.add_argument("--root", default=".")
@@ -230,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--pruned", action="store_true",
                    help="also require enforce rows to name an existing check and restates/enforce prose to be deleted")
     args = parser.parse_args(argv)
-    return scan(args) if args.cmd == "scan" else check(args)
+    return {"scan": scan, "classify": classify, "check": check}[args.cmd](args)
 
 
 if __name__ == "__main__":

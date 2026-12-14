@@ -12,7 +12,11 @@ Use one code snapshot from before the fixes. Make three commits that differ only
 - B keeps only domain rules, invariants, and architecture intent. Remove skills and workflow, style, and process guidance.
 - C keeps at most root build, test, and run commands. Remove skills and other docs.
 
-Write the original task in `tasks/t1.md` without hints. In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. End stdout with JSON such as `{"passed":2,"total":3}`. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
+Write the original task in `tasks/t1.md` without hints. Unless the guidance under test covers tool use or reporting, append this same note for all conditions before registration.
+
+> Combine related inspections into one tool call. Reuse the results. Run related checks together. Keep output brief.
+
+In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. End stdout with JSON such as `{"passed":2,"total":3}`. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
 
 Before any run, write `prereg.json` with full commit SHAs. Adapt or omit setup. Register each task.
 
@@ -36,14 +40,13 @@ The default runner uses headless Claude Code. For another runner, set `agent` to
 
 ## Evaluate
 
-1. Require `verify` to pass. Each probe must fail before the fix in all conditions.
-2. Run `run --jobs 3`. Resume with the same command. Keep crashes and timeouts.
-3. Run `audit --compact`. For each `LEAK`, fix isolation, remove only affected run directories, rerun, and audit again. Require a clean audit. Consult `runs/audit.json` for details. Open counts cannot show use of auto-loaded text.
-4. Run `blind` once. Use a different model in a fresh session. Show it only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time.
-5. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule change requires new registration and runs.
+1. Chain `verify`, `run --jobs 3`, `audit --compact`, and `blind` with `&&`. Each probe must fail before the fix in all conditions. Keep crashes and timeouts. After a repair, resume at the failed command.
+2. For a `LEAK`, fix isolation, remove only affected run directories, and resume at `run`. Require a clean audit before blinding. Run `blind` only once. Open counts cannot show use of auto-loaded text.
+3. Give a different model in a fresh session only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time.
+4. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule change requires new registration and runs.
 
 ## Apply and report
 
-Apply the verdict patch on the pruned branch. Commit any `DROP` deletions together. For each failure in two or more runs, add a CI lint or test. Prove failure and success as before. Require green CI.
+Use the scorecard and audit output directly. After judging, search `runs/<task>__<condition>__<rep>/{probe.log,diff.patch}` together for failures and relevant changed lines. Retrieve only missing context. Apply the printed patch on the pruned branch. Commit any `DROP` deletions together. For each failure in two or more runs, add a CI lint or test. Prove failure and success as before. Require green CI.
 
 Run `inventory.py scan --totals-only` from the repo root with the original filters. Add the final counts, scorecard, and rule to the pruning report. Include each `NEVER OPENED` file and its disposition. Cite run IDs and diff lines where guidance helped or hurt. State what the tasks did not test. Explain how you resolved each leak.
