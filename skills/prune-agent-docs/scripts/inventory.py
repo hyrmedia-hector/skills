@@ -147,17 +147,29 @@ def scan(args: argparse.Namespace) -> int:
         size = len(text.encode("utf-8"))
         file_claims = claims(text)
         sizes.append((size, path, kind, len(file_claims)))
+        if args.totals_only:
+            continue
+        if args.compact:
+            print(f"{kind} {path}")
         for line, claim in file_claims:
-            rows.append({"id": f"c{len(rows) + 1}", "path": path, "line": line, "loaded": kind,
+            claim_id = f"c{len(rows) + 1}"
+            if args.compact:
+                print(f"{claim_id}:{line} {claim}")
+            rows.append({"id": claim_id, "path": path, "line": line, "loaded": kind,
                          "class": "", "enforced_by": "", "claim": claim})
-    with open(args.ledger, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        writer.writerows(rows)
+    if not args.totals_only:
+        with open(args.ledger, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, FIELDS, delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+    total = sum(s[0] for s in sizes)
+    if args.compact or args.totals_only:
+        count = sum(s[3] for s in sizes)
+        print(f"files={len(files)} claims={count} bytes={total} ~tokens={total // 4}")
+        return 0
     print(f"{'bytes':>8} {'~tokens':>8} {'claims':>6}  {'loaded':<9} path")
     for size, path, kind, n in sorted(sizes, reverse=True):
         print(f"{size:>8} {size // 4:>8} {n:>6}  {kind:<9} {path}")
-    total = sum(s[0] for s in sizes)
     print(f"{total:>8} {total // 4:>8} {len(rows):>6}  total     {len(sizes)} files -> {args.ledger}")
     return 0
 
@@ -205,6 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("scan", help="list agent-facing files and write the claim ledger")
     s.add_argument("--root", default=".")
     s.add_argument("--ledger", default="ledger.tsv")
+    view = s.add_mutually_exclusive_group()
+    view.add_argument("--compact", action="store_true", help="print claims by file as id:line text")
+    view.add_argument("--totals-only", action="store_true", help="print totals without writing a ledger")
     s.add_argument("--include", action="append", default=[], help="extra glob to treat as agent-facing")
     s.add_argument("--exclude", action="append", default=[], help="glob to skip")
     c = sub.add_parser("check", help="verify every claim is classified")

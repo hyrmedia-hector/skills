@@ -62,6 +62,36 @@ class InventoryTest(unittest.TestCase):
         self.assertIsNone(inventory.loaded_kind("src/index.ts"))
         self.assertIsNone(inventory.loaded_kind("README.md"))
 
+    def test_compact_scan_groups_claims_and_preserves_the_ledger(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "AGENTS.md").write_text("# Build\nUse pnpm. Run tests.\n")
+            (root / "docs").mkdir()
+            (root / "docs/api.md").write_text("Keep old clients working.\n")
+            ledger = root / "ledger.tsv"
+            scan = ["scan", "--root", d, "--ledger", str(ledger)]
+            _, table = quiet(inventory.main, scan)
+            original = ledger.read_text()
+            ledger.unlink()
+            code, compact = quiet(inventory.main, [*scan, "--compact"])
+            self.assertEqual(code, 0)
+            self.assertEqual(ledger.read_text(), original)
+            self.assertLess(len(compact), len(table) + len(original))
+            self.assertEqual(compact.count("AGENTS.md"), 1)
+            self.assertIn("auto AGENTS.md\nc1:2 Use pnpm.\nc2:2 Run tests.", compact)
+            self.assertIn("on-demand docs/api.md\nc3:1 Keep old clients working.", compact)
+
+    def test_totals_only_recounts_without_replacing_the_ledger(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            ledger = root / "ledger.tsv"
+            ledger.write_text("classified claims\n")
+            (root / "AGENTS.md").write_text("Run tests.\n")
+            code, out = quiet(inventory.main, ["scan", "--root", d, "--ledger", str(ledger), "--totals-only"])
+            self.assertEqual(code, 0)
+            self.assertEqual(out.strip(), "files=1 claims=1 bytes=11 ~tokens=2")
+            self.assertEqual(ledger.read_text(), "classified claims\n")
+
     def test_check_gates_classification_then_pruning(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
