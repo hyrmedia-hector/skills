@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import json
 import os
@@ -91,6 +92,29 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(out.strip(), "files=1 claims=1 bytes=11 ~tokens=2")
             self.assertEqual(ledger.read_text(), "classified claims\n")
+
+    def test_classify_groups_by_id_without_rewriting_claims(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "AGENTS.md").write_text('Use "pnpm". Ask first. Run lint. Run tests.\n')
+            ledger = root / "ledger.tsv"
+            quiet(inventory.main, ["scan", "--root", d, "--ledger", str(ledger)])
+            classify = ["classify", str(ledger)]
+            quiet(inventory.main, [*classify, "--restates", "c1", "--judgment", "c2"])
+            self.assertEqual(quiet(inventory.main, ["check", str(ledger), "--root", d])[0], 1)
+            quiet(inventory.main, [*classify, "--enforce", "ci.sh", "c3", "c4"])
+            with ledger.open() as f:
+                rows = list(csv.DictReader(f, delimiter="\t"))
+            self.assertEqual(rows[0]["claim"], 'Use "pnpm".')
+            self.assertEqual([r["class"] for r in rows], ["restates", "judgment", "enforce", "enforce"])
+            self.assertEqual([r["enforced_by"] for r in rows], ["", "", "ci.sh", "ci.sh"])
+            self.assertEqual(quiet(inventory.main, ["check", str(ledger), "--root", d])[0], 0)
+
+            saved = ledger.read_bytes()
+            for invalid in (["--judgment", "c1", "c9"], ["--restates", "c2", "--judgment", "c2"]):
+                with self.assertRaises(SystemExit):
+                    quiet(inventory.main, [*classify, *invalid])
+                self.assertEqual(ledger.read_bytes(), saved)
 
     def test_check_gates_classification_then_pruning(self):
         with tempfile.TemporaryDirectory() as d:
