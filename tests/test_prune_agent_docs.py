@@ -215,6 +215,16 @@ class AblateEndToEndTest(unittest.TestCase):
         self.assertRegex(out, r"docs/never.md\s+on-demand\s+0/6\s+NEVER OPENED")
         self.assertIn("+good", (next(Path(self.runs).glob("t1__full__1")) / "diff.patch").read_text())
 
+        report = Path(self.runs) / "audit.json"
+        full = report.read_bytes()
+        code, compact = self.ab("audit", "--compact", "--out", self.runs)
+        self.assertEqual(code, 0, compact)
+        self.assertEqual(report.read_bytes(), full)
+        self.assertIn("NEVER OPENED docs/never.md", compact)
+        self.assertNotIn("docs/style.md", compact)
+        self.assertNotIn("AGENTS.md", compact)
+        self.assertLess(len(compact), len(out))
+
         code, out = self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
         self.assertEqual(code, 0)
         scores_path = Path(self.blinded) / "scores.json"
@@ -300,6 +310,10 @@ class AblateEndToEndTest(unittest.TestCase):
         code, out = self.ab("audit", "--out", self.runs)
         self.assertEqual(code, 1)
         self.assertIn("LEAK", out)
+        code, compact = self.ab("audit", "--compact", "--out", self.runs)
+        self.assertEqual(code, 1)
+        self.assertEqual([line for line in compact.splitlines() if line.startswith("LEAK")],
+                         [line for line in out.splitlines() if line.startswith("LEAK")])
 
 
 if __name__ == "__main__":

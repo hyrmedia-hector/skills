@@ -1,6 +1,6 @@
 ---
 name: prune-agent-docs
-description: Prune AGENTS.md, CLAUDE.md, skills, editor rules, and specs. Replace enforceable instructions with automated checks. Optionally run a blinded ablation.
+description: Prune AGENTS.md, CLAUDE.md, skills, editor rules, and specs. Replace enforceable rules with checks and test the remaining guidance by blinded ablation.
 disable-model-invocation: true
 ---
 
@@ -15,6 +15,5 @@ Work on a branch. Run `python3 <skill-dir>/scripts/inventory.py` from the repo r
    - `judgment` needs intent, taste, or history.
 3. Require `check <tsv>` to pass. For each `enforce` rule, prefer an API constraint, then a type check, lint with a fix message, or test. Prove failure on a violation and success on the fix. Run the check in CI. Record its path in each applicable `enforced_by` cell.
 4. Delete `restates` and covered `enforce` prose. Keep each `judgment` once in positive terms. Link to task-specific guidance from auto-loaded files. Require `check <tsv> --pruned` and green CI on the pruning commit.
-5. Run `scan --totals-only`. Report bytes and estimated tokens before and after, checks added, and any gaps.
-
-Stop here unless the user explicitly requests ablation. Only then follow [EVAL.md](EVAL.md) to test the remaining guidance before further deletion.
+5. Run `scan --totals-only`. Always report bytes and estimated tokens before and after pruning, checks added, and any enforcement gaps.
+6. Follow [EVAL.md](EVAL.md) to run the required blinded ablation and apply the verdict. If blocked, keep the remaining guidance and report the evaluation as incomplete.
