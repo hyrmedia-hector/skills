@@ -38,7 +38,7 @@ The default runner uses headless Claude Code. For another runner, set `agent` to
 
 1. Require `verify` to pass. Each probe must fail before the fix in all conditions.
 2. Run `run --jobs 3`. Resume with the same command. Keep crashes and timeouts.
-3. Run `audit`. For each `LEAK`, fix isolation, remove only affected run directories, rerun, and audit again. Require a clean audit. Open counts cannot show use of auto-loaded text.
+3. Run `audit --compact`. For each `LEAK`, fix isolation, remove only affected run directories, rerun, and audit again. Require a clean audit. Consult `runs/audit.json` for details. Open counts cannot show use of auto-loaded text.
 4. Run `blind` once. Use a different model in a fresh session. Show it only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time.
 5. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule change requires new registration and runs.
 
@@ -46,4 +46,4 @@ The default runner uses headless Claude Code. For another runner, set `agent` to
 
 Apply the verdict patch on the pruned branch. Commit any `DROP` deletions together. For each failure in two or more runs, add a CI lint or test. Prove failure and success as before. Require green CI.
 
-Report the scorecard and rule, then bytes and estimated tokens before pruning, after pruning, and after ablation. Include each `NEVER OPENED` file and its disposition. Cite run IDs and diff lines where guidance helped or hurt. Explain how you resolved each leak.
+Run `inventory.py scan --totals-only` from the repo root with the original filters. Add the final counts, scorecard, and rule to the pruning report. Include each `NEVER OPENED` file and its disposition. Cite run IDs and diff lines where guidance helped or hurt. State what the tasks did not test. Explain how you resolved each leak.

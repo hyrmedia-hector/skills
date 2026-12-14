@@ -252,16 +252,23 @@ def cmd_audit(p: Prereg, args: argparse.Namespace) -> int:
         if len({frozenset(v) for v in values.values()}) > 1:
             report["leaks"].append(f"{key} differ between conditions: " +
                                    "; ".join(f"{n}={sorted(v)}" for n, v in values.items()))
-    print(f"{'file':<48} {'loaded':<9} opened-in (runs of conditions that contain it)")
+    if args.compact:
+        print(f"{len(runs)} runs, {len(under_test)} files, {len(report['leaks'])} leaks. Details in {out / 'audit.json'}")
+    else:
+        print(f"{'file':<48} {'loaded':<9} opened-in (runs of conditions that contain it)")
     for f in under_test:
         holders = [m["condition"] for _, m in runs if f in present[m["condition"]]]
         hits = sum(1 for d, m in runs if f in present[m["condition"]] and f in report["runs"][d.name]["opened"])
         report["files"][f] = {"loaded": loaded_kind(f), "opened": hits, "eligible_runs": len(holders)}
-        flag = "  NEVER OPENED" if hits == 0 and loaded_kind(f) != "auto" else ""
-        print(f"{f:<48} {loaded_kind(f) or '-':<9} {hits}/{len(holders)}{flag}")
+        unopened = hits == 0 and loaded_kind(f) != "auto"
+        if not args.compact:
+            flag = "  NEVER OPENED" if unopened else ""
+            print(f"{f:<48} {loaded_kind(f) or '-':<9} {hits}/{len(holders)}{flag}")
+        elif unopened:
+            print(f"NEVER OPENED {f}")
     for d, _m in runs:
         r = report["runs"][d.name]
-        if r["skills_invoked"]:
+        if not args.compact and r["skills_invoked"]:
             print(f"{d.name}: invoked {', '.join(r['skills_invoked'])}")
     for leak in report["leaks"]:
         print("LEAK " + leak)
@@ -374,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--jobs", type=int, default=3)
     a = sub.add_parser("audit")
     a.add_argument("--out", default="runs")
+    a.add_argument("--compact", action="store_true", help="print only totals, unopened files, and leaks")
     b = sub.add_parser("blind")
     b.add_argument("--out", default="runs")
     b.add_argument("--blinded", default="blinded")

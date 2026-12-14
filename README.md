@@ -25,7 +25,7 @@ Plugin skills are namespaced: `/hyr-skills:prune-agent-docs`.
 | Skill | What it does |
 |---|---|
 | [`delusional-cleanup`](skills/delusional-cleanup/SKILL.md) | Audits a codebase across four verifiable passes: proves implicit invariants with Z3 (fixing every counterexample), accelerates release-mode hot paths, turns historical bug fixes into shrinking property tests, and cuts source LOC in half without regressions. User-invoked: type `/delusional-cleanup`. Needs `python3` (3.9+), `git`, and `z3`. |
-| [`prune-agent-docs`](skills/prune-agent-docs/SKILL.md) | Run `/prune-agent-docs` to remove redundant instructions and replace enforceable rules with automated checks. The default keeps guidance that needs judgment. It requires Python 3.9+ and Git. To test that guidance, request `/prune-agent-docs with ablation`. This adds nine agent runs per task and a separate judge. The default runner uses Claude Code (`claude -p`). |
+| [`prune-agent-docs`](skills/prune-agent-docs/SKILL.md) | Run `/prune-agent-docs` to replace enforceable rules with checks and test the remaining guidance by blinded ablation. Each task uses three conditions, three runs per condition, and a separate judge. The verdict determines which guidance to remove. Requires Python 3.9+ and Git. The default runner uses Claude Code (`claude -p`). |
 
 ## Credits
 
