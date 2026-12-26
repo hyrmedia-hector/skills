@@ -48,11 +48,12 @@ class Prereg:
         self.path = Path(path).resolve()
         self.dir = self.path.parent
         raw = self.path.read_bytes()
-        self.sha256 = hashlib.sha256(raw).hexdigest()
         data = json.loads(raw)
         self.repo = (self.dir / data.get("repo", ".")).resolve()
         self.conditions: list[dict] = data["conditions"]
         self.tasks: list[dict] = data["tasks"]
+        self.prompts = {t["id"]: (self.dir / t["prompt"]).read_text(encoding="utf-8") for t in self.tasks}
+        self.sha256 = hashlib.sha256(raw + json.dumps(self.prompts).encode()).hexdigest()
         self.replicates: int = int(data.get("replicates", 3))
         self.model: str = data.get("model", "sonnet")
         self.agent: list[str] = data.get("agent", DEFAULT_AGENT)
@@ -72,8 +73,13 @@ class Prereg:
     def git(self, *args: str) -> str:
         return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, check=True).stdout
 
-    def task_prompt(self, task: dict) -> str:
-        return (self.dir / task["prompt"]).read_text(encoding="utf-8")
+    def require_unchanged(self, recorded: set) -> None:
+        """Every recorded digest must match the current prereg.json and prompts."""
+        stale = sorted(recorded - {self.sha256}, key=str)
+        if stale:
+            sys.exit(f"prereg.json or a task prompt changed after runs started (hash {self.sha256[:12]} vs "
+                     f"{[str(s)[:12] for s in stale]}); the result is not pre-registered. "
+                     "Restore the registered files, or use a new --out directory")
 
 
 def text_bytes(p: Prereg, ref: str) -> dict[str, int]:
@@ -149,7 +155,7 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
     for msg in problems:
         print("FAIL " + msg)
     if not problems:
-        print(f"OK prereg sha256 {p.sha256}")
+        print(f"OK registration sha256 {p.sha256} (prereg.json and task prompts)")
     return 1 if problems else 0
 
 
@@ -162,8 +168,7 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> tuple[boo
     env = {**os.environ, **FIXED_GIT}
     work = materialize(p, cond["ref"], env)
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
-    prompt = p.task_prompt(task)
-    argv = [a.replace("{prompt}", prompt).replace("{model}", p.model) for a in p.agent]
+    argv = [a.replace("{prompt}", p.prompts[task["id"]]).replace("{model}", p.model) for a in p.agent]
     started = time.time()
     with open(run_dir / "transcript.jsonl", "w") as so, open(run_dir / "stderr.txt", "w") as se:
         try:
@@ -196,6 +201,7 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> tuple[boo
 
 def cmd_run(p: Prereg, args: argparse.Namespace) -> int:
     out = Path(args.out)
+    p.require_unchanged({m["prereg_sha256"] for _, m in load_runs(out)})
     jobs = [(t, c, r) for t in p.tasks for c in p.conditions for r in range(1, p.replicates + 1)]
     random.Random(p.sha256).shuffle(jobs)  # interleave conditions so drift over time hits all equally
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -345,10 +351,7 @@ def cmd_verdict(p: Prereg, args: argparse.Namespace) -> int:
     key = json.loads((out / "key.json").read_text())
     data = json.loads(Path(args.scores).read_text())
     metas = {d.name: m for d, m in load_runs(out)}
-    stale = sorted(({m["prereg_sha256"] for m in metas.values()} | {data.get("prereg_sha256")}) - {p.sha256}, key=str)
-    if stale:
-        sys.exit(f"prereg.json changed after runs started (hash {p.sha256[:12]} vs {[str(s)[:12] for s in stale]}); "
-                 "the result is not pre-registered")
+    p.require_unchanged({m["prereg_sha256"] for m in metas.values()} | {data.get("prereg_sha256")})
     totals: dict[str, dict[str, list[float]]] = {}
     for bid, s in data["scores"].items():
         if s.get("judge") is None:

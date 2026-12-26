@@ -6,6 +6,7 @@ import fnmatch
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -321,6 +322,29 @@ class AblateEndToEndTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             self.ab("verdict", "--out", self.runs, "--scores", str(Path(self.blinded) / "scores.json"))
         self.assertIn("not pre-registered", str(ctx.exception))
+
+    def test_edited_prompt_blocks_resume_and_verdict(self):
+        self.ab("run", "--out", self.runs)
+        self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
+        scores_path = Path(self.blinded) / "scores.json"
+        scores = json.loads(scores_path.read_text())
+        for s in scores["scores"].values():
+            s["judge"] = 5
+        scores_path.write_text(json.dumps(scores))
+        missing = Path(self.runs) / "t1__min__1"
+        shutil.rmtree(missing)
+        (self.ws / "t1.md").write_text("Write something else\n")
+        for args in (("run", "--out", self.runs), ("verdict", "--out", self.runs, "--scores", str(scores_path))):
+            with self.subTest(args[0]):
+                with self.assertRaises(SystemExit) as ctx:
+                    self.ab(*args)
+                self.assertIn("not pre-registered", str(ctx.exception))
+                self.assertFalse(missing.exists())
+
+        (self.ws / "t1.md").write_text("Write out.txt\n")
+        code, out = self.ab("run", "--out", self.runs)
+        self.assertEqual((code, out.count("skip "), out.count("done ")), (0, 5, 1), out)
+        self.assertEqual(self.ab("verdict", "--out", self.runs, "--scores", str(scores_path))[0], 0)
 
     def test_prereg_rejects_movable_refs(self):
         data = json.loads(self.prereg.read_text())

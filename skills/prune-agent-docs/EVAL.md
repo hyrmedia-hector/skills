@@ -43,7 +43,7 @@ The default runner uses headless Claude Code. For another runner, set `agent` to
 1. Chain `verify`, `run --jobs 3`, `audit --compact`, and `blind` with `&&`. Each probe must fail before the fix in all conditions. Keep crashes and timeouts. After a repair, resume at the failed command.
 2. For a `LEAK`, fix isolation, remove only affected run directories, and resume at `run`. Require a clean audit before blinding. Run `blind` only once. Open counts cannot show use of auto-loaded text.
 3. Give a different model in a fresh session only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time.
-4. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule change requires new registration and runs.
+4. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule or prompt change requires new registration and runs.
 
 ## Apply and report
 
