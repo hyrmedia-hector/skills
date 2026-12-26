@@ -211,8 +211,8 @@ PROBE = textwrap.dedent("""\
     import json, os
     os.chdir(os.environ["ABLATE_WORKTREE"])
     open(os.path.join(os.environ["ABLATE_ARTIFACTS"], "report.txt"), "w").write("ok")
-    text = open(os.path.join(os.environ["ABLATE_WORKTREE"], "out.txt")).read()
-    print(json.dumps({"passed": 2 if text == "good\\n" else 1, "total": 2}))
+    text = open("out.txt").read() if os.path.exists("out.txt") else ""
+    print(json.dumps({"passed": ["", "ok\\n", "good\\n"].index(text), "total": 2}))
     """)
 
 
@@ -335,6 +335,35 @@ class AblateEndToEndTest(unittest.TestCase):
         code, out = self.ab("verify")
         self.assertEqual(code, 1)
         self.assertIn("probe already passes", out)
+
+    def set_probe_output(self, stdout: str, exit_code: int = 0):
+        (self.ws / "probe.py").write_text(f"import sys\nsys.stdout.write({stdout!r})\nsys.exit({exit_code})\n")
+
+    def test_verify_rejects_probe_that_cannot_run(self):
+        data = json.loads(self.prereg.read_text())
+        data["tasks"][0]["probe"] = "ablate-no-such-command"
+        self.prereg.write_text(json.dumps(data))
+        code, out = self.ab("verify")
+        self.assertEqual(code, 1, out)
+        self.assertIn("task t1 probe gave no valid result on full (exit 127)", out)
+
+    def test_run_records_only_valid_probe_results(self):
+        for i, stdout in enumerate(("", "all good\n", "{\n", "[1, 2]\n", '{"passed": 1}\n', '{"passed": 3, "total": 2}\n',
+                       '{"passed": -1, "total": 2}\n', '{"passed": 0, "total": 0}\n',
+                       '{"passed": 1.5, "total": 2}\n', '{"passed": true, "total": 2}\n',
+                       '{"passed": "1", "total": 2}\n', '{"passed": 1, "total": 2}\nTraceback\n')):
+            with self.subTest(stdout):
+                runs = str(self.ws / f"runs{i}")
+                self.set_probe_output(stdout)
+                code, out = self.ab("run", "--out", runs)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out.count("probe gave no valid result (exit 0)"), 6, out)
+                self.assertEqual(list(Path(runs).glob("*/meta.json")), [])
+
+        self.set_probe_output('checking\n{"passed": 1, "total": 2}\n\n', exit_code=1)
+        code, out = self.ab("run", "--out", runs)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("probe=1/2"), 6, out)
 
     def test_verify_rejects_code_moved_into_skill_dir(self):
         git(self.repo, "checkout", "-q", "cond-min")

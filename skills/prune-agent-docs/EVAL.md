@@ -16,7 +16,7 @@ Write the original task in `tasks/t1.md` without hints. Unless the guidance unde
 
 > Combine related inspections into one tool call. Reuse the results. Run related checks together. Keep output brief.
 
-In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. End stdout with JSON such as `{"passed":2,"total":3}`. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
+In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. Make the last line of stdout JSON such as `{"passed":2,"total":3}`, also when checks fail or the build breaks. `verify` and `run` reject a probe without this record. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
 
 Before any run, write `prereg.json` with full commit SHAs. Adapt or omit setup. Register each task.
 

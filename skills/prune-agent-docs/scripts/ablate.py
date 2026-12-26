@@ -97,21 +97,25 @@ def materialize(p: Prereg, ref: str, env: dict) -> Path:
     return work
 
 
-def run_probe(p: Prereg, task: dict, work: Path, artifacts: Path, env: dict) -> tuple[dict, str]:
-    probe = {"passed": 0, "total": 1, "exit": None}
+def parse_probe(stdout: str) -> dict | None:
+    """The last nonblank stdout line must be {"passed": int, "total": int} with 0 <= passed <= total and total > 0."""
+    try:
+        record = json.loads(stdout.rstrip().rpartition("\n")[2])
+        passed, total = record["passed"], record["total"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if type(passed) is not int or type(total) is not int or total < 1 or not 0 <= passed <= total:
+        return None
+    return {"passed": passed, "total": total}
+
+
+def run_probe(p: Prereg, task: dict, work: Path, artifacts: Path, env: dict) -> tuple[dict | None, int, str]:
     artifacts = artifacts.resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(task["probe"], shell=True, cwd=p.dir, capture_output=True, text=True,
                          env={**env, "ABLATE_WORKTREE": str(work), "ABLATE_ARTIFACTS": str(artifacts)},
                          timeout=p.timeout)
-    probe["exit"] = res.returncode
-    last = next((l for l in reversed(res.stdout.splitlines()) if l.strip().startswith("{")), None)
-    try:
-        parsed = json.loads(last) if last else {}
-        probe.update(passed=int(parsed["passed"]), total=max(1, int(parsed["total"])))
-    except (ValueError, KeyError, TypeError):
-        probe.update(passed=1 if res.returncode == 0 else 0, total=1)
-    return probe, res.stdout + res.stderr
+    return parse_probe(res.stdout), res.returncode, res.stdout + res.stderr
 
 
 def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
@@ -134,9 +138,12 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
     for t in p.tasks:
         for c in p.conditions if t.get("probe") else []:
             work = materialize(p, c["ref"], env)
-            probe, _ = run_probe(p, t, work, work.parent / "artifacts", env)
+            probe, probe_exit, log = run_probe(p, t, work, work.parent / "artifacts", env)
             shutil.rmtree(work.parent, ignore_errors=True)
-            if probe["passed"] >= probe["total"]:
+            if probe is None:
+                problems.append(f"task {t['id']} probe gave no valid result on {c['name']} (exit {probe_exit}); "
+                                f"its last stdout line must be the JSON record: {log.strip()[-300:]}")
+            elif probe["passed"] == probe["total"]:
                 problems.append(f"task {t['id']} probe already passes on {c['name']} before any agent runs; "
                                 "build conditions on a snapshot from before the task's fix")
     for msg in problems:
@@ -146,11 +153,12 @@ def cmd_verify(p: Prereg, _args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
-def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> str:
+def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> tuple[bool, str]:
     run_dir = out / f"{task['id']}__{cond['name']}__{rep}"
     if (run_dir / "meta.json").exists():
-        return f"skip {run_dir.name}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+        return True, f"skip {run_dir.name}"
+    shutil.rmtree(run_dir, ignore_errors=True)  # an unfinished attempt must not leave artifacts for the judge
+    run_dir.mkdir(parents=True)
     env = {**os.environ, **FIXED_GIT}
     work = materialize(p, cond["ref"], env)
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
@@ -169,17 +177,21 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> str:
     (run_dir / "diff.patch").write_text(diff)
     artifacts = run_dir / "artifacts"
     artifacts.mkdir(exist_ok=True)
-    probe = {"passed": 0, "total": 1, "exit": None}
+    probe, probe_exit = {"passed": 0, "total": 1}, None
     if task.get("probe"):
-        probe, log = run_probe(p, task, work, artifacts, env)
+        probe, probe_exit, log = run_probe(p, task, work, artifacts, env)
         (run_dir / "probe.log").write_text(log)
-    (run_dir / "probe.json").write_text(json.dumps(probe))
+        if probe is None:
+            shutil.rmtree(work.parent, ignore_errors=True)
+            return False, (f"FAIL {run_dir.name} probe gave no valid result (exit {probe_exit}); "
+                           f"see {run_dir / 'probe.log'}, repair the probe, and resume")
+    (run_dir / "probe.json").write_text(json.dumps({**probe, "exit": probe_exit}))
     meta = {"task": task["id"], "condition": cond["name"], "ref": cond["ref"], "rep": rep,
             "ref_sha": p.git("rev-parse", cond["ref"]).strip(), "prereg_sha256": p.sha256,
             "agent_exit": code, "seconds": seconds}
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     shutil.rmtree(work.parent, ignore_errors=True)
-    return f"done {run_dir.name} exit={code} probe={probe['passed']}/{probe['total']} {seconds}s"
+    return True, f"done {run_dir.name} exit={code} probe={probe['passed']}/{probe['total']} {seconds}s"
 
 
 def cmd_run(p: Prereg, args: argparse.Namespace) -> int:
@@ -187,9 +199,11 @@ def cmd_run(p: Prereg, args: argparse.Namespace) -> int:
     jobs = [(t, c, r) for t in p.tasks for c in p.conditions for r in range(1, p.replicates + 1)]
     random.Random(p.sha256).shuffle(jobs)  # interleave conditions so drift over time hits all equally
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for line in pool.map(lambda j: run_one(p, *j, out), jobs):
+        complete = True
+        for ok, line in pool.map(lambda j: run_one(p, *j, out), jobs):
+            complete = complete and ok
             print(line, flush=True)
-    return 0
+    return 0 if complete else 1
 
 
 def load_runs(out: Path) -> list[tuple[Path, dict]]:
