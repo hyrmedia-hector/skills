@@ -16,7 +16,7 @@ Write the original task in `tasks/t1.md` without hints. Unless the guidance unde
 
 > Combine related inspections into one tool call. Reuse the results. Run related checks together. Keep output brief.
 
-In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. End stdout with JSON such as `{"passed":2,"total":3}`. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
+In `tasks/t1-probe.sh`, test `$ABLATE_WORKTREE` for edge cases, invariants, and each relevant rule. Build applicable artifacts and copy them to `$ABLATE_ARTIFACTS`. Make the last line of stdout JSON such as `{"passed":2,"total":3}`, also when checks fail or the build breaks. `verify` and `run` reject a probe without this record. In `rubric.md`, define scores of 0, 5, and 10 for task correctness independent of style.
 
 Before any run, write `prereg.json` with full commit SHAs. Adapt or omit setup. Register each task.
 
@@ -40,10 +40,10 @@ The default runner uses headless Claude Code. For another runner, set `agent` to
 
 ## Evaluate
 
-1. Chain `verify`, `run --jobs 3`, `audit --compact`, and `blind` with `&&`. Each probe must fail before the fix in all conditions. Keep crashes and timeouts. After a repair, resume at the failed command.
+1. Chain `verify`, `run --jobs 3`, `audit --compact`, and `blind` with `&&`. Each probe must fail before the fix in all conditions. Keep crashes and timeouts. After a repair, resume at the failed command. If you change a probe after runs start, use a new `--out` so that one probe scores all replicates.
 2. For a `LEAK`, fix isolation, remove only affected run directories, and resume at `run`. Require a clean audit before blinding. Run `blind` only once. Open counts cannot show use of auto-loaded text.
-3. Give a different model in a fresh session only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time.
-4. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule change requires new registration and runs.
+3. Give a different model in a fresh session only `blinded/`, task prompts, and the rubric. Have it fill each `judge` in `blinded/scores.json` one task at a time and change nothing else.
+4. Run `verdict`. Each score adds probe and judge points. Start with C. Consider B, then A. Keep more text only if its median beats the current winner by the registered margin. A rule or prompt change requires new registration and runs.
 
 ## Apply and report
 

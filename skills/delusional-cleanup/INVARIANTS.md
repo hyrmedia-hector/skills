@@ -23,6 +23,8 @@ Each entry under `"invariants"` has `id`, `component`, `claim`, and `kind`:
 - `"counterexample"` (`original_smt` and `fixed_smt`, or `*_file`): asserts `original_smt` returns `sat` with a non-empty `(get-value ...)` or `(get-model)` **witness**, and `fixed_smt` returns `unsat`.
 - `"asymmetry"` (`smt` or `smt_file`): documents an intentional behavioral asymmetry; asserts `sat` with its **witness**.
 
+Any solver error or nonzero exit fails the entry. Z3 reports an error for `(get-value ...)` and `(get-model)` after `unsat`, so leave those queries out of `proven` and `fixed_smt` scripts.
+
 ## Keeping Z3 fast and sound
 
 - **Avoid nonlinear `div` timeouts**: in `QF_NIA`, replace `(div a b)` with an explicit quotient `q` and remainder `r` constrained by `a = b * q + r` and `0 <= r < b`.

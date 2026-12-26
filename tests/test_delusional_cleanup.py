@@ -159,6 +159,28 @@ FAKE_Z3 = textwrap.dedent("""\
         print("unsat")
     elif "FORCE_SAT_NO_WITNESS" in smt:
         print("sat")
+    elif "FORCE_SAT_THEN_ERROR" in smt:
+        print("sat")
+        print('(error "line 4 column 13: unknown constant y")')
+        sys.exit(0 if "EXIT_ZERO" in smt else 1)
+    elif "FORCE_SAT_THEN_CRASH" in smt:
+        print("sat")
+        print("((x 42))")
+        sys.exit(139)
+    elif "FORCE_SAT_UNSUPPORTED" in smt:
+        print("sat")
+        print("unsupported")
+    elif "FORCE_SAT_EMPTY_MODEL" in smt:
+        print("sat")
+        print("(")
+        print(")")
+    elif "FORCE_SAT_MODEL" in smt:
+        print("sat")
+        print("(")
+        print("  ;; universe for A:")
+        print("  (define-fun x () Int")
+        print("    42)")
+        print(")")
     elif "FORCE_SAT" in smt:
         print("sat")
         print("((x 42))")
@@ -221,6 +243,33 @@ class InvariantsRunnerTest(unittest.TestCase):
         code, out = quiet(invariants.main, ["run", str(spec), "--z3", str(self.z3)])
         self.assertEqual(code, 1, out)
         self.assertIn("3 failures", out)
+
+    def run_witness(self, marker: str) -> tuple[int, str]:
+        spec = self.root / "witness.json"
+        spec.write_text(json.dumps({
+            "invariants": [
+                {"id": "INV-01", "component": "Band", "claim": "boundary", "kind": "asymmetry", "smt": f"; {marker}\n"},
+                {
+                    "id": "INV-02", "component": "Clamp", "claim": "limit >= 1", "kind": "counterexample",
+                    "original_smt": f"; {marker}\n", "fixed_smt": "; FORCE_UNSAT\n",
+                },
+            ]
+        }))
+        return quiet(invariants.main, ["run", str(spec), "--z3", str(self.z3)])
+
+    def test_run_rejects_solver_output_that_is_not_a_witness(self):
+        for marker in ("FORCE_SAT_THEN_ERROR", "FORCE_SAT_THEN_ERROR EXIT_ZERO", "FORCE_SAT_THEN_CRASH",
+                       "FORCE_SAT_UNSUPPORTED", "FORCE_SAT_EMPTY_MODEL"):
+            with self.subTest(marker):
+                code, out = self.run_witness(marker)
+                self.assertEqual(code, 1, out)
+                self.assertIn("2 failures", out)
+        self.assertEqual(self.run_witness("FORCE_SAT_THEN_ERROR")[1].count("unknown constant y"), 2)
+
+    def test_run_accepts_a_model_as_witness(self):
+        code, out = self.run_witness("FORCE_SAT_MODEL")
+        self.assertEqual(code, 0, out)
+        self.assertIn("(define-fun x () Int 42)", out)
 
 
 if __name__ == "__main__":
