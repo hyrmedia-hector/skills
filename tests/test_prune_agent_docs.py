@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import fnmatch
 import io
 import json
 import os
@@ -62,6 +63,42 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(inventory.loaded_kind("docs/arch/overview.md"), "on-demand")
         self.assertIsNone(inventory.loaded_kind("src/index.ts"))
         self.assertIsNone(inventory.loaded_kind("README.md"))
+
+    def test_globs_match_fnmatch_at_root_and_below(self):
+        paths = [
+            "AGENTS.md", "pkg/agents.md", "pkg\\AGENTS.md", "AGENTS.md.bak", "a\nb/AGENTS.md",
+            "docs/api.md", "pkg/docs/a/b/api.md", "docs/abc.md", "docs/xyz.md",
+            "skills/tools.md", "pkg/skills/a/tools.md", "pkg/skills/tools.md",
+            "a+b/[draft].txt", "pkg/a+b/[draft].txt", "src/main.ts", "pkg/notdocs/api.md",
+        ]
+        for patterns in ([], ["AGENTS.md", "docs/**/[!x]??.md"], ["**/skills/**/*.md"], ["a+b/[[]draft].txt"]):
+            compiled = inventory.compile_globs(patterns)
+            for path in paths:
+                with self.subTest(patterns=patterns, path=path):
+                    expected = any(
+                        fnmatch.fnmatch(path, v) or fnmatch.fnmatch(path, "*/" + v)
+                        for pattern in patterns for v in (pattern, pattern.replace("**/", ""))
+                    )
+                    self.assertEqual(bool(compiled.match(os.path.normcase(path))), expected)
+
+    def test_custom_globs_override_kind_and_exclude_before_writing_ledger(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "pkg").mkdir()
+            for name in ("AGENTS.md", "pkg/AGENTS.md", "pkg/note1.txt", "pkg/note2.txt", "pkg/other.txt"):
+                (root / name).write_text("Run tests.\n")
+            ledger = root / "ledger.tsv"
+            code, _ = quiet(inventory.main, [
+                "scan", "--root", d, "--ledger", str(ledger),
+                "--include", "AGENTS.md", "--include", "**/note[12].txt",
+                "--exclude", "pkg/AGENTS.md", "--exclude", "note2.*",
+            ])
+            self.assertEqual(code, 0)
+            with ledger.open() as f:
+                rows = list(csv.DictReader(f, delimiter="\t"))
+            self.assertEqual([(r["id"], r["loaded"], Path(r["path"])) for r in rows], [
+                ("c1", "on-demand", Path("AGENTS.md")), ("c2", "on-demand", Path("pkg/note1.txt")),
+            ])
 
     def test_compact_scan_groups_claims_and_preserves_the_ledger(self):
         with tempfile.TemporaryDirectory() as d:

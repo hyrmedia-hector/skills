@@ -40,21 +40,33 @@ CLASSES = {"restates", "enforce", "judgment"}
 FIELDS = ["id", "path", "line", "loaded", "class", "enforced_by", "claim"]
 
 
-def match(path: str, patterns: list[str]) -> bool:
-    """Glob match where `**/` also matches zero directories."""
-    for pattern in patterns:
-        variants = {pattern, pattern.replace("**/", "")}
-        if any(fnmatch.fnmatch(path, v) or fnmatch.fnmatch(path, "*/" + v) for v in variants):
-            return True
-    return False
+def compile_globs(patterns: list[str]) -> re.Pattern[str]:
+    """Match at any depth and let `**/` match zero directories."""
+    if not patterns:
+        return re.compile(r"(?!)")  # An empty list matches nothing.
+    variants = {
+        os.path.normcase(variant)
+        for pattern in patterns
+        for variant in (pattern, pattern.replace("**/", ""))
+    }
+    alternatives = "|".join(fnmatch.translate(v) for v in sorted(variants))
+    # Share the optional `*/` prefix. Like fnmatch, * also matches slashes and newlines.
+    separator = re.escape(os.path.normcase("/"))
+    return re.compile(rf"(?s:.*{separator})?(?:{alternatives})")
+
+
+AUTO_GLOBS = compile_globs(AUTO_LOADED)
+SKILL_GLOBS = compile_globs(SKILLS)
+ON_DEMAND_GLOBS = compile_globs(ON_DEMAND)
 
 
 def loaded_kind(path: str) -> str | None:
-    if match(path, AUTO_LOADED):
+    path = os.path.normcase(path)
+    if AUTO_GLOBS.match(path):
         return "auto"
-    if match(path, SKILLS):
+    if SKILL_GLOBS.match(path):
         return "skill"
-    if match(path, ON_DEMAND):
+    if ON_DEMAND_GLOBS.match(path):
         return "on-demand"
     return None
 
@@ -74,10 +86,12 @@ def list_files(root: Path) -> list[str]:
 
 
 def agent_files(root: Path, include: list[str], exclude: list[str]) -> list[tuple[str, str]]:
+    included = compile_globs(include)
+    excluded = compile_globs(exclude)
     found = []
     for path in list_files(root):
-        kind = "on-demand" if include and match(path, include) else loaded_kind(path)
-        if kind and not match(path, exclude) and (root / path).is_file():
+        kind = "on-demand" if include and included.match(os.path.normcase(path)) else loaded_kind(path)
+        if kind and not excluded.match(os.path.normcase(path)) and (root / path).is_file():
             found.append((path, kind))
     return found
 
