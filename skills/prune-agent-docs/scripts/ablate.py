@@ -189,7 +189,8 @@ def run_one(p: Prereg, task: dict, cond: dict, rep: int, out: Path) -> tuple[boo
         if probe is None:
             shutil.rmtree(work.parent, ignore_errors=True)
             return False, (f"FAIL {run_dir.name} probe gave no valid result (exit {probe_exit}); "
-                           f"see {run_dir / 'probe.log'}, repair the probe, and resume")
+                           f"see {run_dir / 'probe.log'}, repair the probe, "
+                           "and run all replicates again with a new --out")
     (run_dir / "probe.json").write_text(json.dumps({**probe, "exit": probe_exit}))
     meta = {"task": task["id"], "condition": cond["name"], "ref": cond["ref"], "rep": rep,
             "ref_sha": p.git("rev-parse", cond["ref"]).strip(), "prereg_sha256": p.sha256,

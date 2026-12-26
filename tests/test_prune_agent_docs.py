@@ -398,6 +398,7 @@ class AblateEndToEndTest(unittest.TestCase):
                 code, out = self.ab("run", "--out", runs)
                 self.assertEqual(code, 1, out)
                 self.assertEqual(out.count("probe gave no valid result (exit 0)"), 6, out)
+                self.assertEqual(out.count("repair the probe, and run all replicates again with a new --out"), 6, out)
                 self.assertEqual(list(Path(runs).glob("*/meta.json")), [])
 
         self.set_probe_output('checking\n{"passed": 1, "total": 2}\n\n', exit_code=1)
