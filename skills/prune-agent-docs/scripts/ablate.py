@@ -303,6 +303,11 @@ def scrub(text: str, secrets_to_strip: list[str]) -> str:
     return SHA.sub("<sha>", text)
 
 
+def probe_points(p: Prereg, run_dir: Path) -> float:
+    probe = json.loads((run_dir / "probe.json").read_text())
+    return round(p.probe_max * probe["passed"] / probe["total"], 2)
+
+
 def cmd_blind(p: Prereg, args: argparse.Namespace) -> int:
     out, blinded = Path(args.out), Path(args.blinded)
     if blinded.exists() and any(blinded.iterdir()):
@@ -328,8 +333,7 @@ def cmd_blind(p: Prereg, args: argparse.Namespace) -> int:
                 except UnicodeDecodeError:
                     pass  # binary artifact: judged as built
         key[bid] = run_dir.name
-        scores[bid] = {"task": meta["task"],
-                       "probe": round(p.probe_max * probe["passed"] / probe["total"], 2), "judge": None}
+        scores[bid] = {"task": meta["task"], "probe": probe_points(p, run_dir), "judge": None}
     (out / "key.json").write_text(json.dumps(key, indent=2))
     (blinded / "scores.json").write_text(json.dumps({"prereg_sha256": p.sha256, "judge_max": p.judge_max,
                                                      "scores": scores}, indent=2))
@@ -358,8 +362,12 @@ def cmd_verdict(p: Prereg, args: argparse.Namespace) -> int:
             sys.exit(f"{bid}: judge score missing")
         if not 0 <= float(s["judge"]) <= p.judge_max:
             sys.exit(f"{bid}: judge score {s['judge']} outside 0..{p.judge_max}")
+        points = probe_points(p, out / key[bid])
+        if s.get("probe") != points:
+            sys.exit(f"{bid}: probe points {s.get('probe')} differ from the recorded run ({points}); "
+                     "restore them, the judge may fill only judge")
         m = metas[key[bid]]
-        totals.setdefault(m["condition"], {}).setdefault(m["task"], []).append(float(s["probe"]) + float(s["judge"]))
+        totals.setdefault(m["condition"], {}).setdefault(m["task"], []).append(points + float(s["judge"]))
     for c in p.conditions:
         for t in p.tasks:
             n = len(totals.get(c["name"], {}).get(t["id"], []))

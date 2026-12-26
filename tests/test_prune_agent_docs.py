@@ -346,6 +346,22 @@ class AblateEndToEndTest(unittest.TestCase):
         self.assertEqual((code, out.count("skip "), out.count("done ")), (0, 5, 1), out)
         self.assertEqual(self.ab("verdict", "--out", self.runs, "--scores", str(scores_path))[0], 0)
 
+    def test_verdict_refuses_edited_probe_points(self):
+        self.ab("run", "--out", self.runs)
+        self.ab("blind", "--out", self.runs, "--blinded", self.blinded)
+        scores_path = Path(self.blinded) / "scores.json"
+        scores = json.loads(scores_path.read_text())
+        for s in scores["scores"].values():
+            s["judge"] = 5
+        bid, edited = next((b, s) for b, s in scores["scores"].items() if s["probe"] == 5.0)
+        for value in (10, None):
+            with self.subTest(value):
+                edited["probe"] = value
+                scores_path.write_text(json.dumps(scores))
+                with self.assertRaises(SystemExit) as ctx:
+                    self.ab("verdict", "--out", self.runs, "--scores", str(scores_path))
+                self.assertIn(f"{bid}: probe points {value} differ from the recorded run (5.0)", str(ctx.exception))
+
     def test_prereg_rejects_movable_refs(self):
         data = json.loads(self.prereg.read_text())
         data["conditions"][0]["ref"] = "cond-full"
