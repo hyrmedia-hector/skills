@@ -9,12 +9,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 VALID_KINDS = {"proven", "counterexample", "asymmetry"}
+# (get-value ...) prints "((x 1))"; (get-model) prints "((define-fun ...))" or, in old Z3, "(model (define-fun ...))".
+WITNESS = re.compile(r"\(\s*(?:model\s*)?\(")
 
 TEMPLATE = {
     "invariants": [
@@ -85,14 +88,12 @@ def solve(z3_bin: str, smt: str, timeout: int) -> tuple[str, str]:
         return "timeout", ""
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
-    if proc.returncode != 0 and not out:
-        return "error", err or f"exit {proc.returncode}"
-    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    lines = [line.strip() for line in out.splitlines() if line.strip() and not line.strip().startswith(";")]
+    if proc.returncode != 0 or any(line.startswith("(error") for line in lines):
+        return "error", " ".join([f"exit {proc.returncode}:", *lines, err]).strip()
     if not lines:
         return "error", err or "empty solver output"
-    status = lines[0]
-    witness = " ".join(lines[1:]).strip()
-    return status, witness
+    return lines[0], " ".join(lines[1:])
 
 
 def load_smt(spec_dir: Path, entry: dict, key: str) -> str:
@@ -160,28 +161,31 @@ def cmd_run(args: argparse.Namespace) -> int:
             fix_smt = load_smt(spec_dir, entry, "fixed_smt")
             orig_status, witness = solve(z3_bin, orig_smt, args.timeout)
             fix_status, fix_detail = solve(z3_bin, fix_smt, args.timeout)
-            if orig_status == "sat" and witness and fix_status == "unsat":
+            has_witness = orig_status == "sat" and bool(WITNESS.search(witness))
+            if has_witness and fix_status == "unsat":
                 print(f"[{inv_id:<7}] CE FOUND -> FIX PROVEN     | {comp:<24} | {claim}")
                 print(f"          Witness: {witness}")
                 counts["counterexample"] += 1
             else:
                 print(
-                    f"[{inv_id:<7}] FAIL (orig={orig_status}, witness={bool(witness)}, fix={fix_status})"
+                    f"[{inv_id:<7}] FAIL (orig={orig_status}, witness={has_witness}, fix={fix_status})"
                     f" | {comp:<24} | {claim}"
                 )
-                if fix_detail:
-                    print(f"          Detail: {fix_detail}")
+                for detail in filter(None, (witness, fix_detail)):
+                    print(f"          Detail: {detail}")
                 counts["failed"] += 1
 
         elif kind == "asymmetry":
             smt = load_smt(spec_dir, entry, "smt")
             status, witness = solve(z3_bin, smt, args.timeout)
-            if status == "sat" and witness:
+            if status == "sat" and WITNESS.search(witness):
                 print(f"[{inv_id:<7}] DOCUMENTED ASYMMETRY (sat) | {comp:<24} | {claim}")
                 print(f"          Witness: {witness}")
                 counts["asymmetry"] += 1
             else:
                 print(f"[{inv_id:<7}] FAIL (expected sat+witness, got {status}) | {comp:<24} | {claim}")
+                if witness:
+                    print(f"          Detail: {witness}")
                 counts["failed"] += 1
 
     print("=" * 96)
