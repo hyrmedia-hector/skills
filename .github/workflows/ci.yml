@@ -10,15 +10,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.31.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: python3 scripts/check_repo.py
       - run: python3 -m unittest discover -s tests -v
-      - run: npx -y @anthropic-ai/claude-code plugin validate .
+      - run: pnpm dlx @anthropic-ai/claude-code plugin validate .
       - name: skills CLI discovers every skill
         run: |
-          out="$(npx -y skills add . --list 2>&1)"
+          out="$(pnpm dlx skills add . --list 2>&1)"
           echo "$out"
           for skill in skills/*/; do
             name="$(basename "$skill")"

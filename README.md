@@ -7,8 +7,8 @@ Agent skills by [@hyrmedia-hector](https://github.com/hyrmedia-hector). Each ski
 **Any agent** (Claude Code, Cursor, Codex, OpenCode, and others), with the [`skills` CLI](https://github.com/vercel-labs/skills):
 
 ```sh
-npx skills add hyrmedia-hector/skills                          # pick skills interactively
-npx skills add hyrmedia-hector/skills --skill prune-agent-docs # one skill
+pnpm dlx skills add hyrmedia-hector/skills                          # pick skills interactively
+pnpm dlx skills add hyrmedia-hector/skills --skill prune-agent-docs # one skill
 ```
 
 **Claude Code plugin**:
@@ -38,7 +38,7 @@ Plugin skills are namespaced: `/hyr-skills:prune-agent-docs`.
 python3 scripts/check_repo.py              # skill frontmatter, links, manifests, README rows
 python3 -m unittest discover -s tests      # script tests
 claude plugin validate .                   # Claude plugin + marketplace manifests
-npx skills add . --list                    # skills CLI discovery
+pnpm dlx skills add . --list                    # skills CLI discovery
 ```
 
 CI runs all four on every push.
