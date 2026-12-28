@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repo lint: every skill installs cleanly via `npx skills` and as a Claude plugin."""
+"""Repo lint: every skill installs cleanly via `pnpm dlx skills` and as a Claude plugin."""
 from __future__ import annotations
 
 import json
