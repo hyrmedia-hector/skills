@@ -41,6 +41,7 @@ Plugin skills are namespaced: `/hyr-skills:prune-agent-docs`.
 
 - `delusional-cleanup` was inspired by [a post](https://x.com/poteto/status/2126754224843473374) by Lauren Tan ([@poteto](https://x.com/poteto)) on X.
 - `prune-agent-docs` started from [a prompt](https://x.com/poteto/status/2128595523787431957) that Lauren Tan ([@poteto](https://x.com/poteto)) posted on X.
+- `ci-wins`, `compute-wins`, `cost-and-perf-wins`, `history-to-evals`, `keep-agent-history`, `prune-useless-tests`, `slop-audit`, `ten-x-win-hunt`, `tool-call-wins`, and `triage-open-prs-issues` were adapted from [a thread of prompts](https://x.com/theo/status/2136193752117252340) that Theo ([@theo](https://x.com/theo)) posted on X.
 
 ## Develop
 
@@ -52,4 +53,3 @@ pnpm dlx skills add . --list                    # skills CLI discovery
 ```
 
 CI runs all four on every push.
-- `ci-wins`, `compute-wins`, `cost-and-perf-wins`, `history-to-evals`, `keep-agent-history`, `prune-useless-tests`, `slop-audit`, `ten-x-win-hunt`, `tool-call-wins`, and `triage-open-prs-issues` were adapted from [a thread of prompts](https://x.com/theo/status/2136193752117252340) that Theo ([@theo](https://x.com/theo)) posted on X.
